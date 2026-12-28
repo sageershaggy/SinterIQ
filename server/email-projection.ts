@@ -1,5 +1,6 @@
 import { decodeHTML, decodeHTMLStrict } from 'entities';
-import { flowPhoneSpans, inboxPhoneDigits } from './flow-numbers';
+import { Parser } from 'htmlparser2';
+import { flowPhoneSpans, inboxPhoneDigits, tightenGap } from './flow-numbers';
 import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
 import type { DB } from './database';
@@ -70,13 +71,40 @@ export function flowPrivacy(db: DB, lead: Lead): ProviderPrivacy {
   };
 }
 
+// Use the parser's text offsets so comments, declarations and tags (including
+// quoted '>' characters) become gaps even in a second, percent-decoded pass.
+function stripMarkup(text: string, gap: (part: string, offset: number) => string) {
+  if (!text.includes('<')) return text;
+  let result = '';
+  let cursor = 0;
+  let silent = false;
+  const parser = new Parser(
+    {
+      onopentag(name) {
+        if (name === 'script' || name === 'style') silent = true;
+      },
+      onclosetag(name) {
+        if (name === 'script' || name === 'style') silent = false;
+      },
+      ontext(data) {
+        if (silent) return;
+        if (cursor < parser.startIndex) result += gap(text.slice(cursor, parser.startIndex), cursor);
+        result += data;
+        cursor = parser.endIndex + 1;
+      },
+    },
+    { decodeEntities: false },
+  );
+  parser.end(text);
+  if (cursor < text.length) result += gap(text.slice(cursor), cursor);
+  return result;
+}
+
 // Fold layout before any Flow detector runs. Only tighten numeric separators,
 // so a full stop between sentences cannot turn prose into a domain name.
 const layoutSpace = /[\s\u0085]+/gu;
-const htmlTag = /<\/?[a-z][\w:-]*(?:\s[^<>]*)?\/?>/gi;
 const formatChars = /\p{Cf}/gu;
 const numericGap = /(?<=\p{Nd}|(?<!\p{L})[ap]\.?m\.?)\s*(?:[-–—./•]\s*)+(?=\p{Nd})/giu;
-const tightenGap = (gap: string) => gap.replace(/\s/g, '');
 // Keep one character per gap until the clause check. A phone can span
 // lines, but a word on the next line does not qualify the previous one.
 const foldSpace = (gap: string) => /[\r\n\u0085\u2028\u2029]/u.test(gap) ? '\n' : ' ';
@@ -86,9 +114,7 @@ function flowLayout(value: string) {
     if (decoded === value) break;
     value = decoded;
   }
-  return value
-    .replace(htmlTag, ' ')
-    .replace(formatChars, '')
+  return stripMarkup(value.replace(formatChars, ''), () => ' ')
     .replace(layoutSpace, foldSpace)
     .replace(numericGap, tightenGap);
 }
@@ -108,7 +134,10 @@ function detectionText(raw: string, numeric = false) {
   let text = raw;
   let start: number[] | undefined;
   let end: number[] | undefined;
-  const transform = (pattern: RegExp, decode: (part: string, offset: number) => string) => {
+  const transform = (
+    pattern: RegExp | typeof stripMarkup,
+    decode: (part: string, offset: number, source: string) => string,
+  ) => {
     const starts: number[] = [],
       ends: number[] = [];
     let cursor = 0;
@@ -118,8 +147,8 @@ function detectionText(raw: string, numeric = false) {
         ends.push(end?.[cursor] ?? cursor + 1);
       }
     };
-    const next = text.replace(pattern, (part: string, offset: number) => {
-      const replacement = decode(part, offset);
+    const replace = (part: string, offset: number) => {
+      const replacement = decode(part, offset, text);
       if (replacement === part) return part;
       copy(offset);
       cursor = offset + part.length;
@@ -128,7 +157,9 @@ function detectionText(raw: string, numeric = false) {
         ends.push(end?.[cursor - 1] ?? cursor);
       }
       return replacement;
-    });
+    };
+    const next =
+      typeof pattern === 'function' ? pattern(text, replace) : text.replace(pattern, replace);
     if (next === text) return;
     copy(text.length);
     start = starts;
@@ -169,8 +200,8 @@ function detectionText(raw: string, numeric = false) {
   if (numeric) {
     transform(/\p{Nd}/gu, decimalDigit);
     // Percent escapes and nested entities can introduce more layout.
-    transform(htmlTag, () => ' ');
     transform(formatChars, () => '');
+    transform(stripMarkup, () => ' ');
     transform(layoutSpace, foldSpace);
     transform(numericGap, tightenGap);
     return { text, start, end };

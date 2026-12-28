@@ -12,10 +12,10 @@ export type HiddenLimit = (reason: 'restriction' | 'time') => void;
 
 // Screen each complete source before extracting facts or building batches.
 export function maskDetails(text: string, screen: Screen, onHiddenLimit?: HiddenLimit) {
-  function redact(original: string, normalized = original) {
+  function redact(original: string, normalized = original, address = false) {
     if (onHiddenLimit) {
       if (limiting(original)) onHiddenLimit('restriction');
-      if (couldHideTime(normalized)) onHiddenLimit('time');
+      if (!address && couldHideTime(normalized)) onHiddenLimit('time');
     }
     // Retain the presence of digits in a masked link or private note
     // until the whole clause has been checked. Never expose the marker.
@@ -57,7 +57,7 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
     )
     .replace(
       /\b(?:Clinic \d+, )?(?:\p{Lu}[\p{L}'’-]+ ){1,3}(?:Street|Tower|Mall)\b|\b(?:(?:First|Second|Ground|\d+\w*) Floor|Suite \d+|Building \d+|P\.?O\.? Box \d+)\b/gu,
-      (match) => redact(match),
+      (match) => redact(match, match, true),
     )
     .replaceAll('[masked-number]', '[redacted]');
 }

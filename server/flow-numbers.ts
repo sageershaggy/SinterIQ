@@ -1,6 +1,20 @@
 // All offsets refer to the decoded, layout-normalised field.
-const run = /(?:\+ *)?(?:\((?=\d{2,4}\)))?\d(?:[^\p{L}\d]{0,3}\d)*/gu;
+// A line wrap can split a number. Words and sentence boundaries cannot.
+const digitGap = /(?:[^\p{L}\p{Nd}.;!?。！？]|\.(?!\s))*/u.source;
+const run = new RegExp(String.raw`(?:\+ *)?(?:\((?=\d+\)))?\d(?:${digitGap}\d)*`, 'gu');
 const digitsOnly = (value: string) => value.replace(/\D/g, '');
+
+// A spaced dot can join phone fragments ("123. 456"). Preserve a sentence
+// break between independently maskable numbers so one cannot hide the other.
+const betweenNumbers = new RegExp(
+  String.raw`(?<=(?:\p{Nd}${digitGap}){4}\p{Nd})\.\s(?=(?:${digitGap}\p{Nd}){5})`,
+  'uy',
+);
+export function tightenGap(gap: string, offset: number, text: string) {
+  betweenNumbers.lastIndex = offset;
+  if (betweenNumbers.test(text)) return gap;
+  return gap.replace(/\s/g, '');
+}
 
 const register = /\b(?:(?:trade +)?licence|reg\.|cr|trn|vat)(?: +no\.?)?[ :#-]*$/i;
 const amount = /^\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?$/;
@@ -29,7 +43,7 @@ function validDate(value: string, before: string) {
 }
 
 // Keep decimals and directory labels inside a clause.
-const boundary = /[;!?\n]|(?<!\b(?:tel|no|reg|ext|dr|mr|mrs|ms|prof))\.(?=\s|$)/gi;
+const boundary = /[;!?。！？\n]|(?<!\b(?:tel|no|reg|ext|dr|mr|mrs|ms|prof))\.(?=\s|$)/gi;
 const timeWords =
   /\b(?:only|until|before|after|between|accepted|windows?|requests?|submissions?|deadlines?|days|noon|midnight|weekdays?|weekends?|mon(?:days?)?|tue(?:s|sdays?)?|wed(?:nesdays?)?|thu(?:rs?|rsdays?)?|fri(?:days?)?|sat(?:urdays?)?|sun(?:days?)?)\b/i;
 
@@ -68,9 +82,10 @@ const token = new RegExp(
 );
 const bareHour = /^(?:[01]?\d|2[0-4])(?:\.(?:15|30|45))?$/;
 
-// A private URL, note or number may obscure a time even if other digits
-// precede or follow it. Check complete digit groups, not slices of long IDs.
-const twoTimes = /^(?:[01]?\d|2[0-3])[0-5]\d(?:[01]?\d|2[0-3])[0-5]\d$/;
+// Try every split of the complete digits. Each endpoint can independently
+// have one or two hour digits and optional minutes, including midnight.
+const hourValue = /(?:(?:[01]?\d|2[0-3])(?:[0-5]\d)?|24(?:00)?)/.source;
+const twoTimes = new RegExp('^' + hourValue + hourValue + '$');
 const compact = /^(?:[01]\d|2[0-3])[0-5]\d$/;
 const shortPair = /^(?:[1-9]|[01]\d|2[0-3])[0-5]\d(?:[1-9]|[01]\d|2[0-3])[0-5]\d$/;
 const visibleTime = new RegExp(String.raw`(?<!\d)(?:${explicit})(?!\d)`, 'iu');
@@ -78,6 +93,12 @@ export function couldHideTime(value: string) {
   if (visibleTime.test(value)) return true;
   for (const match of value.matchAll(run)) {
     if (twoTimes.test(digitsOnly(match[0]))) return true;
+    // Count trailing digits locally instead of exposing a possible phone
+    // suffix to maskedTimeClause. A comma may also group thousands.
+    if (/, *\d{1,2}$/.test(match[0])) return true;
+    const afterCount = /^\d{1,2} *, *(.*)$/s.exec(match[0]);
+    if (afterCount && !/^\d{3}$/.test(afterCount[1]) && twoTimes.test(digitsOnly(afterCount[1])))
+      return true;
     const groups = match[0].match(/\d+/g)!;
     for (let i = 0; i < groups.length; i++) {
       if (compact.test(groups[i])) return true;
@@ -100,13 +121,12 @@ export function inboxPhoneDigits(text: string, phones: Set<string>) {
   }
 }
 
-// Saved digits take precedence over all shape exceptions. The general
-// scanner's gap bound must never split a known phone. Stay within one field
-// and never bridge words. Match even beside another number or a count.
+// Saved digits take precedence over all shape exceptions. Use the same runs
+// as the general scan, including when a clock or count adjoins the number.
 function* savedSpans(text: string, known: ReadonlySet<string>) {
   if (!known.size) return;
   const lengths = new Set(Array.from(known, (phone) => phone.length));
-  for (const match of text.matchAll(/\d(?:[^\p{L}\d]*\d)*/gu)) {
+  for (const match of text.matchAll(run)) {
     const digits = digitsOnly(match[0]);
     if (known.has(digits)) {
       yield [match.index, match.index + match[0].length] as const;
@@ -130,8 +150,8 @@ function* savedSpans(text: string, known: ReadonlySet<string>) {
 
 // A phone may be followed by a distinct opening time. Do not search
 // inside it for a pair of hours (e.g. the 555 in 800 555-9:00 AM).
-const followingClockOrCount = new RegExp(
-  String.raw`(?<=\d)(?:[ \p{Pd}](?=${clock}|${twelve}${suffix})| ?[,;\n(] ?(?=${explicit})|[,;\n] ?(?=\d{1,2}\b))`,
+const followingClock = new RegExp(
+  String.raw`(?<=\d)[^\p{L}\d]+(?=${explicit})`,
   'giu',
 );
 const countBeforeClock = new RegExp(String.raw`^\d{1,2}, ?(?=${clock})`);
@@ -139,7 +159,7 @@ const countBeforeClock = new RegExp(String.raw`^\d{1,2}, ?(?=${clock})`);
 // The next clock can only follow a complete number or a distinct count.
 function phoneEnd(text: string, at: number, stop: number) {
   // Include any AM/PM just outside the run in the lookahead.
-  for (const gap of text.slice(at, stop + 8).matchAll(followingClockOrCount)) {
+  for (const gap of text.slice(at, stop + 8).matchAll(followingClock)) {
     const end = at + gap.index;
     if (end >= stop) break;
     if (digitsOnly(text.slice(at, end)).length >= 5 || countBeforeClock.test(text.slice(at, stop)))
