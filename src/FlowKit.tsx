@@ -17,7 +17,26 @@ import {
   type ShotId,
 } from '../shared/flow-kit';
 import { api, json } from './api';
-import { ActionWithTip, Alert, ListLoadError, PageHelp, Skeleton } from './ui';
+import { ActionWithTip, Alert, InfoTip, ListLoadError, PageHelp, Skeleton } from './ui';
+
+export function FlowKitBalance({ remaining }: Pick<FlowResponse, 'remaining'>) {
+  if (!remaining) return null;
+  return (
+    <div className="video-actions" role="status">
+      <span>
+        Estimated usage <InfoTip id="flow.balance" label="About kit usage" />
+      </span>
+      <strong className={remaining.flow.warning ? 'flow-warning' : undefined}>
+        {remaining.flow.clips === undefined
+          ? `Flow credits left this month: ${remaining.flow.left ?? 'Set the limit'}`
+          : `${remaining.flow.clips} ${remaining.flow.clips === 1 ? 'clip' : 'clips'} made this month; set the credit rate to see credits`}
+      </strong>
+      <strong className={remaining.voice.warning ? 'flow-warning' : undefined}>
+        Voice lines left today: {remaining.voice.left ?? 'Set the limit'}
+      </strong>
+    </div>
+  );
+}
 
 const titles = {
   s1: 'Customer enquiry',
@@ -440,6 +459,7 @@ export function FlowKitPanel({
           }}
         />
       )}
+      <FlowKitBalance remaining={data?.remaining} />
       {data && (
         <FlowServicePicker
           services={data.services}

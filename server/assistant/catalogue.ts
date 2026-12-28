@@ -471,6 +471,8 @@ export const catalogue: readonly Entry[] = [
     ['GET', '/api/settings/ai-tasks/estimates', manager, 'none', 'summary', 'read'],
     ['GET', '/api/settings/api-usage', manager, 'none', 'summary', 'read'],
     ['PUT', '/api/settings/api-usage/caps', manager, 'none', 'never', 'admin'],
+    ['GET', '/api/settings/flow-usage', manager, 'none', 'never', 'read', 'forbidden'],
+    ['PUT', '/api/settings/flow-usage', manager, 'none', 'never', 'admin', 'forbidden'],
     ['GET', '/api/settings/apollo-index', manager, 'none', 'never', 'read'],
     ['DELETE', '/api/settings/apollo-index', manager, 'none', 'never', 'delete'],
     ['POST', '/api/settings/apollo-index/upload', manager, 'none', 'never', 'admin'],

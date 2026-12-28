@@ -1,0 +1,41 @@
+.flow-usage .form-grid > *,
+.flow-usage input,
+.flow-usage label {
+  min-width: 0;
+  width: 100%;
+}
+.flow-meter {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 16px;
+  border-radius: var(--r-control);
+  background: var(--surface-subtle);
+}
+.flow-meter strong {
+  font-size: var(--fs-22);
+  font-variant-numeric: tabular-nums;
+}
+.flow-meter progress {
+  width: 100%;
+  accent-color: var(--action);
+}
+.flow-meter.warning {
+  color: var(--warn-ink);
+  background: var(--warn-bg);
+}
+.flow-meter.warning progress {
+  accent-color: var(--warn-ink);
+}
+.flow-usage table {
+  min-width: 570px;
+  margin-top: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.flow-usage th:first-child {
+  overflow-wrap: anywhere;
+  width: 34%;
+}
+.flow-usage :is(th, td):not(:first-child) {
+  text-align: right;
+}

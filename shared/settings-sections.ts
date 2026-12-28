@@ -65,6 +65,7 @@ export const settingsGroups = [
       item('brands', 'Brands', 'voice tone proof'),
       item('system-email', 'System email', 'smtp sender invitations reset links'),
       item('video', 'Video replies', 'recording script'),
+      item('flow-usage', 'Flow usage', 'kit video credits voice AI Studio limits renewal', 'manager-self'),
       item('whatsapp', 'WhatsApp', 'messaging consent'),
       item('website-status', 'Website status', 'chrome company extension pair connect', 'personal'),
     ],

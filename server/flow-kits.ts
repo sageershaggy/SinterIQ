@@ -34,6 +34,7 @@ import {
 } from './intro-video-render';
 import { sendMovie } from './intro-video-share';
 import { flowContext, writeFlow } from './flow-script';
+import { flowRemaining, recordFlowTake } from './flow-usage';
 import { companyLogo } from './company-brand-store';
 import { pngUri } from './intro-video-sender';
 import type { Lead } from '../shared/types';
@@ -256,7 +257,7 @@ export function installFlowKits(
     const row = db
       .prepare('SELECT * FROM flow_kits WHERE project_id=? AND lead_id=?')
       .get(project.id, lead.id) as Row | undefined;
-    return { project, lead, row };
+    return { project, lead, row, viewAs: req.viewAs };
   }
   function editable(row: Row | undefined, seen: number) {
     if (!row || row.revision !== seen || row.state === 'ASSEMBLING') throw changed();
@@ -299,7 +300,12 @@ export function installFlowKits(
       access.project.id,
       'video_kit',
     ).ok;
-    return { kit: present(row), canMake, services: choices(access) };
+    return {
+      kit: present(row),
+      canMake,
+      services: choices(access),
+      remaining: access.viewAs ? undefined : flowRemaining(db),
+    };
   }
   app.get(root, (req, res) => {
     res.json(response(scope(req)));
@@ -408,11 +414,15 @@ export function installFlowKits(
       fs.writeFileSync(moviePath(db, file), req.file!.buffer, { flag: 'wx', mode: 0o600 });
       let result;
       try {
-        result = update(row, req.user.name, 'uploaded_' + shot, {
-          ...reset,
-          state: 'DRAFT',
-          uploads_json: JSON.stringify(files),
-        });
+        result = db.transaction(() => {
+          const saved = update(row, req.user.name, 'uploaded_' + shot, {
+            ...reset,
+            state: 'DRAFT',
+            uploads_json: JSON.stringify(files),
+          });
+          recordFlowTake(db, row.project_id, row.lead_id, req.user.id, shot);
+          return saved;
+        })();
       } catch (e) {
         discardMovie(db, file);
         throw e;

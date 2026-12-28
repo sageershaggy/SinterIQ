@@ -17,7 +17,11 @@ import { canDo } from '../server/worker-pool';
 import { captionTiming } from '../shared/flow-timing';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { FlowDraftNotice, FlowServicePicker } from '../src/FlowKit';
+import { FlowDraftNotice, FlowKitBalance, FlowServicePicker } from '../src/FlowKit';
+import { FlowUsageDetails } from '../src/FlowUsage';
+import { flowPeriods, flowReport, saveFlowPlan } from '../server/flow-usage';
+import { installFlowUsageSchema } from '../server/flow-usage-schema';
+import type { FlowUsageReport } from '../shared/flow-usage';
 import type { ServiceRow } from '../shared/ai-service-log';
 import { flowServices, storyType, type FlowScript, type StoryType } from '../shared/flow-kit';
 import { openDatabase } from '../server/database';
@@ -39,6 +43,105 @@ import { schemaGuard } from '../services/agy-bridge/input';
 import { FlowValidationError, shotIds, uploadLimit, type FlowAssembly } from '../shared/flow-kit';
 
 const service = flowServices[1];
+const plan = {
+  monthly_credits: 20,
+  s1_credits: 6,
+  s4_credits: 10,
+  renewal_day: 31,
+  daily_requests: 2,
+  reset_time: '00:00',
+};
+
+test('Flow periods clamp Dubai renewal dates and reset voice once on Pacific calendar days', () => {
+  const periods = (instant: string, reset_time = '00:00') =>
+    flowPeriods({ ...plan, reset_time }, Date.parse(instant));
+  const before = periods('2026-02-27T19:59:59.999Z');
+  assert.equal(before.period_start, '2026-01-31');
+  assert.equal(before.renewal, '2026-02-28');
+  assert.equal(before.days_left, 1);
+  const after = periods('2026-02-27T20:00Z');
+  assert.equal(after.monthStart, '2026-02-27T20:00:00.000Z');
+  assert.equal(after.renewal, '2026-03-31');
+  assert.equal(after.days_left, 31);
+  assert.equal(periods('2028-02-28T12:00Z').renewal, '2028-02-29');
+  assert.equal(periods('2027-01-01T10:00Z').monthStart, '2026-12-30T20:00:00.000Z');
+  assert.equal(periods('2026-03-09T06:59Z').voiceStart, '2026-03-08T08:00:00.000Z');
+  assert.equal(periods('2026-03-09T07:00Z').voiceStart, '2026-03-09T07:00:00.000Z');
+  assert.equal(periods('2026-11-02T07:59Z').voiceStart, '2026-11-01T07:00:00.000Z');
+  assert.equal(periods('2026-11-02T08:00Z').voiceStart, '2026-11-02T08:00:00.000Z');
+  assert.equal(periods('2026-11-01T09:05Z', '01:30').voiceStart, '2026-11-01T08:30:00.000Z');
+  assert.equal(periods('2026-03-08T10:30Z', '02:30').voiceStart, '2026-03-08T10:30:00.000Z');
+});
+
+test('usage migration counts dated uploads once and keeps daily voice separate across renewal', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-usage-'));
+  const { db } = openDatabase(dir);
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  db.exec(`DROP TABLE flow_usage_events;
+    DELETE FROM meta WHERE key='flow_usage_v1';
+    INSERT INTO accounts(username,name,password_hash,role,created_at)
+    VALUES('one','One','','admin','then'),('two','Two','','sales','then');`);
+  const a = seedFlowCompany(db, companies[0]);
+  const b = seedFlowCompany(db, companies[1]);
+  const add = db.prepare(
+    "INSERT INTO flow_kits(project_id,lead_id,script_json,uploads_json) VALUES(?,?,'{}',?)",
+  );
+  add.run(
+    a.project_id,
+    a.id,
+    JSON.stringify({
+      s1: { uploaded_at: '2026-03-31T07:30Z', uploaded_by: 1 },
+      s3: { uploaded_at: '2026-03-30T19:59Z', uploaded_by: 2 },
+      s4: { file: 'undated' },
+      s5: { uploaded_at: 'invalid' },
+    }),
+  );
+  add.run(b.project_id, b.id, '{}');
+  const upload =
+    db.prepare(`INSERT INTO audit_events(project_id,detail,action,actor,account_id,created_at)
+    VALUES(?,?,'flow_kit.uploaded_s1','Tester',?,?)`);
+  upload.run(a.project_id, 'Company #' + a.id, 1, '2026-03-31T07:00Z');
+  upload.run(a.project_id, 'Company #' + a.id, 1, '2026-03-31T07:30Z');
+  upload.run(b.project_id, 'Company #' + b.id, 2, '2026-03-31T07:30Z');
+  upload.run(b.project_id, 'Company #' + a.id, 2, '2026-03-31T07:30Z');
+  installFlowUsageSchema(db);
+  installFlowUsageSchema(db);
+  assert.equal(db.prepare('SELECT count(*) FROM flow_usage_events').pluck().get(), 4);
+  saveFlowPlan(db, plan, 'Tester');
+  const pageAt = (instant: string) => renderToStaticMarkup(createElement(FlowUsageDetails, {
+    report: flowReport(db, Date.parse(instant)), busy: false, save: () => {},
+  }));
+  assert.match(pageAt('2026-02-27T20:00Z'), /Renews 2026-03-31 at 00:00 Dubai time/);
+  assert.match(pageAt('2026-02-27T20:00Z'), /Next reset at 12:00 Dubai time/);
+  assert.match(pageAt('2026-03-08T08:00Z'), /Next reset at 11:00 Dubai time/);
+  saveFlowPlan(db, { ...plan, reset_time: '04:00' }, 'Tester');
+  const report = flowReport(db, Date.parse('2026-03-31T08:00Z'));
+  assert.deepEqual(report.totals, { clips: 3, credits: 18, voice_period: 0, voice_today: 1 });
+  assert.deepEqual(report.remaining.voice, { left: 1, warning: false });
+  assert.deepEqual(
+    report.people.map((row) => [row.label, row.clips, row.voice_today]),
+    [
+      ['One', 2, 0],
+      ['Two', 1, 1],
+    ],
+  );
+  assert.deepEqual(
+    report.kits.map((row) => row.clips),
+    [2, 1],
+  );
+  assert.equal(flowReport(db, Date.parse('2026-03-31T11:00Z')).totals.voice_today, 0);
+  db.prepare("UPDATE flow_kits SET uploads_json='{}' WHERE project_id=? AND lead_id=?").run(
+    a.project_id,
+    a.id,
+  );
+  saveFlowPlan(db, { ...plan, s1_credits: 9, daily_requests: null }, 'Tester');
+  const changed = flowReport(db, Date.parse('2026-03-31T11:00Z'));
+  assert.equal(changed.totals.credits, 18);
+  assert.deepEqual(changed.remaining.voice, { left: null, warning: false });
+});
 const button = 'Book Appointment Chat on WhatsApp';
 const dentalInvitation = 'Book dental appointments on WhatsApp.';
 // Positive review controls need an explicit dental booking route and no
@@ -3661,16 +3764,47 @@ test('Make kit checks the script and site, enforces draft gates and keeps four t
   };
   const { call: bda, user } = await member('researcher');
   const { call: sales } = await member('sales');
+  const usagePath = '/settings/flow-usage';
+  for (const caller of [sales, bda]) {
+    await caller('get', usagePath).expect(403);
+    await caller('put', usagePath, plan).expect(403);
+  }
+  const report = async () => (await admin('get', usagePath).expect(200)).body as FlowUsageReport;
+  const details = (report: FlowUsageReport) =>
+    renderToStaticMarkup(createElement(FlowUsageDetails, { report, busy: false, save: () => {} }));
+  const empty = await report();
+  assert.equal(empty.plan.monthly_credits, null);
+  assert.equal(empty.plan.daily_requests, null);
+  assert.equal(empty.plan.s1_credits, null);
+  assert.equal(empty.plan.s4_credits, null);
+  assert.equal(empty.totals.credits, null);
+  assert.match(details(empty), /Set the rate/);
+  assert.match(details(empty), /Set the limit/);
+  for (const patch of [
+    { renewal_day: 32 },
+    { reset_time: '24:00' },
+    { daily_requests: -1 },
+    { s1_credits: 0.5 },
+  ])
+    await admin('put', usagePath, { ...plan, ...patch }).expect(400);
   for (const [method, suffix] of routes) await sales(method, root + suffix).expect(403);
   stage('REPLIED');
   db.prepare(
     "INSERT INTO sales_handoffs(project_id,lead_id,note,source,given_by,given_at) VALUES(?,?,'Request','NOTE','Tester',?)",
   ).run(p, id, new Date().toISOString());
   await admin('post', '/admin/view-as', { account_id: user.id }).expect(200);
+  await admin('get', usagePath).expect(403);
+  await admin('put', usagePath, plan).expect(403);
+  assert.equal((await admin('get', root).expect(200)).body.remaining, undefined);
   for (const [method, suffix] of routes)
     if (method !== 'get') await admin(method, root + suffix).expect(403);
   await admin('delete', '/admin/view-as').expect(200);
   const picker = (await sales('get', root).expect(200)).body;
+  assert.deepEqual(picker.remaining, empty.remaining);
+  assert.match(
+    renderToStaticMarkup(createElement(FlowKitBalance, { remaining: picker.remaining })),
+    /Voice lines left today: Set the limit/,
+  );
   assert.equal(picker.kit, null);
   assert.deepEqual(
     picker.services,
@@ -3812,6 +3946,7 @@ test('Make kit checks the script and site, enforces draft gates and keeps four t
   const oversized = await upload('s4', large, 'video/mp4').expect(400);
   assert.match(oversized.body.error, /50 MB/);
   await upload('s1', mp4, 'video/mp4', { in: 0.4, gain: 0, starts: [0.2, 1] }).expect(400);
+  assert.deepEqual((await report()).totals, empty.totals);
   const edit = { in: 0.46, gain: -2, frames: 150, starts: [1.19, 2.86], last: 4.44 };
   for (const shot of shotIds) {
     const q =
@@ -3822,6 +3957,35 @@ test('Make kit checks the script and site, enforces draft gates and keeps four t
           : upload(shot, shot === 's4' ? large.subarray(0, uploadLimit) : mp4, 'video/mp4', edit);
     revision = (await q.expect(200)).body.kit.revision;
   }
+  const unpriced = await report();
+  assert.equal(unpriced.totals.clips, 2);
+  assert.equal(unpriced.totals.credits, null);
+  assert.match(details(unpriced), /Flow clips this month<\/h3><strong>2 \/ Set the rate/);
+  const kitRemaining = (await bda('get', root).expect(200)).body.remaining;
+  assert.match(renderToStaticMarkup(createElement(FlowKitBalance, { remaining: kitRemaining })),
+    /2 clips made this month; set the credit rate to see credits/);
+  await admin('put', usagePath, { ...plan, s4_credits: null }).expect(200);
+  const partial = await report();
+  assert.equal(partial.kits[0].credits, null);
+  assert.equal(partial.people[0].credits, null);
+  assert.deepEqual(partial.remaining.flow, { left: null, warning: false, clips: 2 });
+  await admin('put', usagePath, plan).expect(200);
+  const initial = await report();
+  assert.deepEqual(initial.totals, { clips: 2, credits: 16, voice_period: 2, voice_today: 2 });
+  assert.equal(initial.people[0].label, 'kit-sales');
+  assert.equal(initial.kits[0].label, 'Tours · Island Tours');
+  const balance = (await bda('get', root).expect(200)).body.remaining;
+  assert.deepEqual(balance, { flow: { left: 4, warning: true }, voice: { left: 0, warning: true } });
+  const note = renderToStaticMarkup(createElement(FlowKitBalance, { remaining: balance }));
+  assert.match(note, /flow-warning.*Flow credits left this month: 4/);
+  assert.match(note, /Voice lines left today: 0/);
+  const html = details(initial);
+  assert.match(html, /<progress[^>]+max="20" value="16"/);
+  assert.match(html, /At least 80% used/);
+  assert.match(html, /Tours · Island Tours/);
+  assert.match(html, /kit-sales/);
+  assert.match(html, /data-action-help="flow.save"/);
+  await admin('put', usagePath, { ...plan, s4_credits: 11 }).expect(200);
   process.env.IMT_VIDEO_URL = 'http://worker.invalid';
   process.env.IMT_VIDEO_TOKEN = 'fake-token';
   let assembly: FlowAssembly | undefined;
@@ -3904,6 +4068,10 @@ test('Make kit checks the script and site, enforces draft gates and keeps four t
   await request(app).get(watch).set('Host', 'flow.example').expect(404);
   await bda('get', root + '/file').expect(404);
   revision = (await upload('s4', mp4, 'video/mp4').expect(200)).body.kit.revision;
+  const replaced = await report();
+  assert.deepEqual(replaced.totals, { clips: 3, credits: 27, voice_period: 3, voice_today: 3 });
+  assert.equal(replaced.remaining.flow.left, 0);
+  assert.equal(replaced.remaining.voice.left, 0);
   await admin('post', root + '/assemble', { revision }).expect(202);
   await admin('post', '/admin/view-as', { account_id: user.id }).expect(200);
   finish();

@@ -1132,6 +1132,18 @@ export const pageHelp = {
     ],
     guide: guide('Monitoring, replies, quality, and audit', 'monitoring-replies-quality-and-audit'),
   },
+  'settings:flow-usage': {
+    title: 'Flow usage',
+    short: 'Check Flow credits and daily AI Studio voice requests.',
+    what: 'IMT estimates workspace usage from successful kit uploads. Google may show a different balance because generations made outside IMT or never uploaded are missing here.',
+    how: [
+      'Flow renews at midnight Dubai time on your chosen day. Enter the monthly allowance and both clip rates to see the remaining credits. Each rate prices earlier unpriced clips of that length.',
+      'Enter your AI Studio daily request limit. The reset defaults to midnight Pacific. The next reset is shown in Dubai time. Leave a limit blank to remove it.',
+      'Compare the current Flow period by company kit or uploader. The daily voice column starts at the latest voice reset.',
+      'Each replacement counts again. Warnings start at 80% and never prevent an upload.',
+    ],
+    guide: guide('Core workspace settings', '8-admin-settings-integrations-and-one-time-upgrade-step'),
+  },
   'settings:ai-service-log': {
     title: 'AI service log',
     short: 'Find delays and failures in AI requests.',
