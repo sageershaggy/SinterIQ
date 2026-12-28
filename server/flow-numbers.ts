@@ -1,20 +1,8 @@
 // All offsets refer to the decoded, layout-normalised field.
-// A line wrap can split a number. Words and sentence boundaries cannot.
-const digitGap = /(?:[^\p{L}\p{Nd}.;!?。！？]|\.(?!\s))*/u.source;
-const run = new RegExp(String.raw`(?:\+ *)?(?:\((?=\d+\)))?\d(?:${digitGap}\d)*`, 'gu');
+// A dot between numeric groups is a separator even beside parentheses.
+// Consume the closing parenthesis of a final group like "800. (5555)".
+const run = /(?:\+ *)?(?:\((?=\d+\)))?\d(?:[^\p{L}\d;!?。！？]*\d)*(?:(?<=\(\d+)\))?/gu;
 const digitsOnly = (value: string) => value.replace(/\D/g, '');
-
-// A spaced dot can join phone fragments ("123. 456"). Preserve a sentence
-// break between independently maskable numbers so one cannot hide the other.
-const betweenNumbers = new RegExp(
-  String.raw`(?<=(?:\p{Nd}${digitGap}){4}\p{Nd})\.\s(?=(?:${digitGap}\p{Nd}){5})`,
-  'uy',
-);
-export function tightenGap(gap: string, offset: number, text: string) {
-  betweenNumbers.lastIndex = offset;
-  if (betweenNumbers.test(text)) return gap;
-  return gap.replace(/\s/g, '');
-}
 
 const register = /\b(?:(?:trade +)?licence|reg\.|cr|trn|vat)(?: +no\.?)?[ :#-]*$/i;
 const amount = /^\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?$/;
@@ -43,7 +31,7 @@ function validDate(value: string, before: string) {
 }
 
 // Keep decimals and directory labels inside a clause.
-const boundary = /[;!?。！？\n]|(?<!\b(?:tel|no|reg|ext|dr|mr|mrs|ms|prof))\.(?=\s|$)/gi;
+const boundary = /[;!?。！？\n]|(?<!\b(?:tel|no|reg|ext|dr|mr|mrs|ms|prof))\.(?=\s*(?:\p{L}|$))/giu;
 const timeWords =
   /\b(?:only|until|before|after|between|accepted|windows?|requests?|submissions?|deadlines?|days|noon|midnight|weekdays?|weekends?|mon(?:days?)?|tue(?:s|sdays?)?|wed(?:nesdays?)?|thu(?:rs?|rsdays?)?|fri(?:days?)?|sat(?:urdays?)?|sun(?:days?)?)\b/i;
 
@@ -87,7 +75,11 @@ const bareHour = /^(?:[01]?\d|2[0-4])(?:\.(?:15|30|45))?$/;
 const hourValue = /(?:(?:[01]?\d|2[0-3])(?:[0-5]\d)?|24(?:00)?)/.source;
 const twoTimes = new RegExp('^' + hourValue + hourValue + '$');
 const compact = /^(?:[01]\d|2[0-3])[0-5]\d$/;
-const shortPair = /^(?:[1-9]|[01]\d|2[0-3])[0-5]\d(?:[1-9]|[01]\d|2[0-3])[0-5]\d$/;
+// In a longer run, try every pair of endpoints at digit-group boundaries.
+// A bare 050 phone prefix isn't a clock, but 0.50 and 0050 are.
+const endpoint =
+  /(?:(?:[1-9]|[01]\d|2[0-3])(?:\D*[0-5]\d)?|0(?:\D+[0-5]\d)?|24(?:\D*00)?)/.source;
+const embeddedRange = new RegExp(String.raw`(?<!\d)${endpoint}\D+${endpoint}(?!\d)`);
 const visibleTime = new RegExp(String.raw`(?<!\d)(?:${explicit})(?!\d)`, 'iu');
 export function couldHideTime(value: string) {
   if (visibleTime.test(value)) return true;
@@ -99,17 +91,9 @@ export function couldHideTime(value: string) {
     const afterCount = /^\d{1,2} *, *(.*)$/s.exec(match[0]);
     if (afterCount && !/^\d{3}$/.test(afterCount[1]) && twoTimes.test(digitsOnly(afterCount[1])))
       return true;
-    const groups = match[0].match(/\d+/g)!;
-    for (let i = 0; i < groups.length; i++) {
-      if (compact.test(groups[i])) return true;
-      // A count may adjoin a pair such as 800-900 or 08.00-17.00.
-      // Inside a longer run, 050 in a phone is not a standalone hour.
-      let digits = '';
-      for (let j = i; j < groups.length && digits.length < 8; j++) {
-        digits += groups[j];
-        if (shortPair.test(digits)) return true;
-      }
-    }
+    if (embeddedRange.test(match[0])) return true;
+    for (const group of match[0].match(/\d+/g)!)
+      if (compact.test(group) || (group.length >= 5 && twoTimes.test(group))) return true;
   }
   return false;
 }

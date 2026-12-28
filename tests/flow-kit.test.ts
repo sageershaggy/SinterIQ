@@ -878,6 +878,7 @@ function noticeReview(t: TestContext) {
     const input = flowContext(db, lead, { name: fixture.service, description: phoneQuote }, type);
     const raw = exampleAnswers.find((a) => a.type === type)!.raw;
     const payloads: unknown[] = [];
+    const calls: string[] = [];
     const site: SitePayload[] = [];
     const script = await writeFlow(
       {
@@ -885,6 +886,9 @@ function noticeReview(t: TestContext) {
         secrets,
         generate: async (_config, system, payload, options) => {
           payloads.push(payload);
+          calls.push(
+            options.op === 'video_kit' ? 'writer' : system === checkPrompt ? 'script' : 'site',
+          );
           // Force the time fallback for both staff and customer stories.
           if (options.op === 'video_kit') return { ...raw, time: '14:25' };
           if (system === checkPrompt) return { verdict: 'pass', problems: [] };
@@ -899,7 +903,7 @@ function noticeReview(t: TestContext) {
       input,
       () => {},
     );
-    return { review: script.review!, payloads, site, raw, input, script };
+    return { review: script.review!, payloads, calls, site, raw, input, script };
   };
 }
 
@@ -1019,7 +1023,8 @@ test('unlabelled numbers are screened before splitting DNA, descriptions and web
 function assertScreened(payload: unknown, hours?: string) {
   for (const value of strings(payload)) {
     assert.doesNotMatch(value, /&(?:nbsp|bull|NewLine|lrm|rlm|#\d+);|<[!?/a-z]|\p{Cf}|%31|２|٣/iu);
-    const text = hours ? value.replaceAll(hours, 'hours') : value;
+    assert.doesNotMatch(value, /[⁰¹²³⁴-⁹⓪①-⑨⓿⓵-⓽❶-❾➀-➈➊-➒]/u);
+    const text = (hours ? value.replaceAll(hours, 'hours') : value).normalize('NFKC');
     const withoutAllowed = text.replace(
       /Licence No\. 05965|28\/12\/2026|08:00–17:00|£12345|12\.345%/g,
       'allowed',
@@ -1038,7 +1043,7 @@ async function assertMaskedRequests(
   phone: string,
   quote: string,
 ) {
-  const { payloads, site, review, script, input } = await run(
+  const { payloads, calls, site, review, script, input } = await run(
     notice,
     clearSite,
     4,
@@ -1049,20 +1054,19 @@ async function assertMaskedRequests(
   );
   assert.equal(input.hiddenTime, held, notice);
   assert.equal(review.draftOnly, held, notice);
-  assert.equal(payloads.length, held ? 1 : 3, notice);
+  assert.deepEqual(calls, held ? ['writer'] : ['writer', 'script', 'site'], notice);
   if (held) assert.match(review.illustrative, /website text could hide a time limit/);
   const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
   const checker = held ? checkInput(script, input) : (payloads[1] as ReturnType<typeof checkInput>);
-  const passages = held
-    ? siteBatches(script, input.checkerPages).batches.flat()
-    : site.flatMap((batch) => batch.passages);
-  for (const payload of [...payloads, checker, passages]) assertScreened(payload);
+  const { invitation, batches } = siteBatches(script, input.checkerPages);
+  const websites = held ? batches.map((passages) => ({ invitation, passages })) : site;
+  for (const payload of [writer, checker, ...websites]) assertScreened(payload);
   assert.equal(writer.service.description, quote ? expected : '', notice);
   assert.equal(checker.service.description, quote ? expected : '', notice);
   assert.ok(!writer.facts.some((q) => q.includes('[phone]')));
   assert.ok(!checker.quotes?.some((q) => q.quote.includes('[phone]')));
   assert.ok(
-    passages.some((p) => p.text === expected),
+    websites.some(({ passages }) => passages.some((p) => p.text === expected)),
     notice,
   );
 }
@@ -1166,6 +1170,82 @@ test('round 16 form deadlines stop after the screened writer in every layout', a
   }
 });
 
+test('round 17 masks dotted groups and compatibility digits in all three requests', async (t) => {
+  const run = noticeReview(t);
+  for (const [number, digits] of [
+    ['(800). 5555', '8005555'],
+    ['800. (5555)', '8005555'],
+    ['⁰⁵⁰ ¹²³ ⁴⁵⁶⁷', '0501234567'],
+    ['⓪⑤⓪ ①②③ ④⑤⑥⑦', '0501234567'],
+    ['⓿❺⓿ ➀➋⓷ ➃❺➏⓻', '0501234567'],
+  ]) {
+    const notice = 'Reception: ' + number + '.';
+    for (const phone of ['', digits])
+      for (const quote of ['', notice])
+        await assertMaskedRequests(run, notice, 'Reception: [phone].', false, phone, quote);
+  }
+});
+
+test('round 17 holds every masked closing time before a next-line phone', async (t) => {
+  const run = noticeReview(t);
+  for (const [label, start] of [
+    ['Online tour form hours: ', '08.30'],
+    ['Online tour form open daily ', '8.30'],
+    ['Online tour requests accepted\n', '8.30'],
+  ]) {
+    for (const close of ['17', '23']) {
+      const notice = label + start + '–' + close + '\n+966 55 555 5555.';
+      const expected = label.trimEnd() + ' [phone].';
+      for (const phone of ['', '966555555555'])
+        for (const quote of ['', notice])
+          await assertMaskedRequests(run, notice, expected, true, phone, quote);
+    }
+  }
+});
+
+test('a range anywhere in a longer masked run raises a time warning', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const range of [
+    '8.30–17',
+    '08–17',
+    '0830-1700',
+    '8-5',
+    '8–17.30',
+    '08 | 30–17',
+    '⁸–⑤',
+    '٨–٥',
+  ]) {
+    for (const value of [range + '\n+966 55 555 5555', '55555. ' + range + ' (77777)']) {
+      const reasons = new Set<string>();
+      assert.equal(maskDetails(value, screen, (reason) => reasons.add(reason)), '[phone]', value);
+      assert.ok(reasons.has('time'), value);
+    }
+  }
+});
+
+test('digit folding preserves source offsets and matches saved digits before exceptions', () => {
+  const screen = providerScreen({
+    maskShortPhones: true,
+    names: [],
+    phones: ['⓪⑧⓪⓪¹²³⁴'],
+    notes: '',
+  });
+  assert.equal(screen('Open 08:00–12:34.'), 'Open [redacted].');
+  const raw = 'Café ﬂowers 🪴 ⑩%EF%BC%92𞥓➃⁵ end';
+  const start = raw.indexOf('⑩');
+  const original = raw.slice(start, raw.indexOf(' end'));
+  assert.equal(
+    screen(raw, (source, offset, normalized) => {
+      assert.equal(offset, start);
+      assert.equal(source, original);
+      assert.equal(normalized, '102345');
+      return '[phone]';
+    }),
+    'Café flowers 🪴 [phone] end',
+  );
+  assert.equal(providerScreen()(raw.replace('⁵', '⁵⁶')), 'Café ﬂowers 🪴 [redacted] end');
+});
+
 test('a page-only telephone followed by hours never reaches either reviewer', async (t) => {
   const run = noticeReview(t);
   const { input, review, payloads } = await run('Tel: 800 555 - 9:00 AM to 6:00 PM.');
@@ -1267,7 +1347,7 @@ test('contact and inbox phones override numeric exceptions only for the matching
     const add = db.prepare(
       "INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,created_at) VALUES('fixture','1',?,'','[]','','','','',?,'',?,?,'')",
     );
-    add.run(1, 'Private signature 76&#53;&lrm;<br>43', lead.project_id, lead.id);
+    add.run(1, 'Private signature ⑦⁶&#53;&lrm;<br>43', lead.project_id, lead.id);
     const other = seedFlowCompany(db, companies[0]);
     add.run(2, '98 765', other.project_id, other.id);
   });
@@ -1395,9 +1475,10 @@ test('Flow uses the whole decoded run regardless of surrounding words', () => {
     assert.equal(maskDetails('123' + gap + '456', screen), '[phone]');
   for (const gap of ['! ', '? ', '; ', 'a', 'م'])
     assert.equal(maskDetails('123' + gap + '456', screen), '123' + gap + '456');
-  assert.equal(maskDetails('12345. (800) - 5555.', screen), '[phone]. [phone].');
-  assert.equal(maskDetails('12345. 67890.', screen), '[phone]. [phone].');
-  assert.equal(maskDetails('050 123 4567. 8.30–17.', screen), '[phone]. [phone].');
+  assert.equal(maskDetails('12345. (800) - 5555.', screen), '[phone].');
+  assert.equal(maskDetails('12345. 67890.', screen), '[phone].');
+  assert.equal(maskDetails('050 123 4567. 8.30–17.', screen), '[phone].');
+  assert.equal(maskDetails('12345. Reception: 67890.', screen), '[phone]. Reception: [phone].');
   assert.equal(maskDetails('05012345\n67', screen), '[phone]');
   assert.equal(maskDetails('05012345, 67', screen), '[phone]');
   assert.equal(maskDetails('Our team. 050 - 123 - 4567', screen), 'Our team. [phone]');

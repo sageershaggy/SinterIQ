@@ -1,6 +1,6 @@
 import { decodeHTML, decodeHTMLStrict } from 'entities';
 import { Parser } from 'htmlparser2';
-import { flowPhoneSpans, inboxPhoneDigits, tightenGap } from './flow-numbers';
+import { flowPhoneSpans, inboxPhoneDigits } from './flow-numbers';
 import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
 import type { DB } from './database';
@@ -105,6 +105,7 @@ function stripMarkup(text: string, gap: (part: string, offset: number) => string
 const layoutSpace = /[\s\u0085]+/gu;
 const formatChars = /\p{Cf}/gu;
 const numericGap = /(?<=\p{Nd}|(?<!\p{L})[ap]\.?m\.?)\s*(?:[-–—./•]\s*)+(?=\p{Nd})/giu;
+const tightenGap = (gap: string) => gap.replace(/\s/g, '');
 // Keep one character per gap until the clause check. A phone can span
 // lines, but a word on the next line does not qualify the previous one.
 const foldSpace = (gap: string) => /[\r\n\u0085\u2028\u2029]/u.test(gap) ? '\n' : ' ';
@@ -126,6 +127,20 @@ function decimalDigit(char: string) {
   let first = code;
   while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) first--;
   return String((code - first) % 10);
+}
+
+// NFKC covers superscripts and ordinary circled digits. The negative,
+// double-circled and dingbat sets have no compatibility decomposition.
+const circledDigits = new Map(
+  Array.from('⓿❶❷❸❹❺❻❼❽❾🄋➀➁➂➃➄➅➆➇➈🄌➊➋➌➍➎➏➐➑➒⓿⓵⓶⓷⓸⓹⓺⓻⓼⓽', (digit, i) =>
+    [digit, String(i % 10)] as const,
+  ),
+);
+function foldUnicode(value: string) {
+  return value
+    .normalize('NFKC')
+    .replace(/\p{Nd}/gu, decimalDigit)
+    .replace(/\p{No}/gu, (digit) => circledDigits.get(digit) ?? digit);
 }
 
 // Decode for detection only. Each normalized code unit points back to the
@@ -166,10 +181,18 @@ function detectionText(raw: string, numeric = false) {
     end = ends;
     text = next;
   };
+  const normalize = () => {
+    transform(/[^\x00-\x7f]\p{M}*|[\x00-\x7f]\p{M}+/gu, (part) => {
+      const folded = foldUnicode(part);
+      // A symbol between digits remains a separator even when its
+      // compatibility form spells letters (for example, ™ becomes TM).
+      return numeric && !/\p{L}/u.test(part) && /\p{L}/u.test(folded) ? ' ' : folded;
+    });
+  };
+  normalize();
   for (let pass = 0; pass < 3; pass++) {
     const before = text;
     transform(/\\u0040/gi, () => '@');
-    transform(/[\uff01-\uff5e]/gu, (c) => c.normalize('NFKC'));
     transform(
       /%(?:f[0-4](?:%[89ab][\da-f]){3}|e[\da-f](?:%[89ab][\da-f]){2}|[cd][\da-f]%[89ab][\da-f]|[\da-f]{2})/gi,
       (part, offset) => {
@@ -194,11 +217,9 @@ function detectionText(raw: string, numeric = false) {
       return decoded === entity ? decodeHTMLStrict(entity.toLowerCase()) : decoded;
     });
     if (before === text) break;
+    normalize();
   }
-  // Compatibility decomposition can turn one separator into letters (™)
-  // or several punctuation marks (…). Count code points as they appeared.
   if (numeric) {
-    transform(/\p{Nd}/gu, decimalDigit);
     // Percent escapes and nested entities can introduce more layout.
     transform(formatChars, () => '');
     transform(stripMarkup, () => ' ');
@@ -213,8 +234,7 @@ function detectionText(raw: string, numeric = false) {
       .normalize('NFC')
       .normalize('NFKD')
       .replace(/[\p{M}\p{Cf}]/gu, '')
-      .replace(/[ßẞ]/gu, 'ss')
-      .replace(/\p{Nd}/gu, decimalDigit),
+      .replace(/[ßẞ]/gu, 'ss'),
   );
   return { text, start, end };
 }
@@ -433,7 +453,8 @@ export function providerScreen(
       out += raw.slice(cursor, i) + redact(original, i, normalized);
       cursor = j;
     }
-    return out + raw.slice(cursor);
+    const result = out + raw.slice(cursor);
+    return privacy?.maskShortPhones ? foldUnicode(result) : result;
   };
 }
 
