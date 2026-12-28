@@ -4,7 +4,7 @@ import { isDnaExampleWebsite } from '../shared/dna';
 import { extractContacts } from '../shared/contact-extract';
 import { type Answer, type ReaderInput, combineReaders } from './audit-reader';
 import { identityVersion, latestDna, provenAddress } from './company-check';
-import { readSite } from './crawl';
+import { pageKey, readSite } from './crawl';
 import { audit, hash, now, websiteKey, type DB } from './database';
 import { insertDnaAnswers } from './dna';
 import { quoteMatchesSource } from './dna-proof';
@@ -18,6 +18,8 @@ import {
 } from './dna-sources';
 import { providerPrivacy, providerScreen } from './email-projection';
 import { safeWebsiteUrl } from './enrich';
+import { expiredWebsiteCertificate, ShortWebsiteError, WebsiteHttpError } from './network';
+import { supplementText } from './website-fallback';
 import { publishedHtml } from './published-html';
 import { recordCompanyCheck } from './record-company-check';
 import { evidenceText } from './visible-text';
@@ -109,19 +111,72 @@ export function companyVersion(db: DB, l: Company) {
 }
 
 export type Transport = Pick<CollectSourcesOptions, 'fetchWebsite' | 'fetchText' | 'robotsRequest'>;
-export async function collectAudit(db: DB, l: Company, transport: Transport = {}) {
-  if (isDnaExampleWebsite(l.website) || isProfileSiteUrl(l.website))
-    return { reason: 'Save the company’s own website.' };
-  const limits = getDnaLimits(db);
+
+export class AuditWebsiteFailure extends Error {
+  constructor(
+    readonly retry: boolean,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function websiteFailure(error: unknown, website: string) {
+  const failure = error as NodeJS.ErrnoException & { hostname?: string };
+  if (failure?.code === 'CERT_HAS_EXPIRED')
+    throw new AuditWebsiteFailure(false, expiredWebsiteCertificate);
+  if (error instanceof ShortWebsiteError) throw new AuditWebsiteFailure(false, error.message);
+  if (
+    failure?.code === 'ENOTFOUND' &&
+    (!failure.hostname || failure.hostname === new URL(website).hostname)
+  )
+    return {
+      reason: "The website address does not exist any more. Find the company's current website.",
+      move: undefined,
+    };
+  const status =
+    error instanceof WebsiteHttpError
+      ? error.remoteStatus
+      : error instanceof HttpError
+        ? error.status
+        : 0;
+  if (status === 403)
+    throw new AuditWebsiteFailure(
+      false,
+      'The website blocks automated reading. Check it in a browser.',
+    );
+  if (
+    status === 408 ||
+    status === 429 ||
+    status >= 500 ||
+    /^(ETIMEDOUT|ESOCKETTIMEDOUT|EAI_AGAIN|ABORT_ERR|UND_ERR_CONNECT_TIMEOUT)$/.test(
+      failure?.code ?? '',
+    ) ||
+    failure?.name === 'TimeoutError' ||
+    failure?.name === 'AbortError' ||
+    /^(timeout|timed out|deadline reached)$/i.test(failure?.message ?? '')
+  )
+    throw new AuditWebsiteFailure(true, 'The website timed out or was temporarily unavailable.');
+  throw error;
+}
+
+async function readAuditSite(
+  l: Company,
+  limits: ReturnType<typeof getDnaLimits>,
+  transport: Transport,
+) {
   let move: string | undefined;
   // No writes during the crawl. In particular, companyLanding normally applies some redirects.
   const guarded = await createGuardedCompanyFetch(l.website, {
     ...transport,
+    deferRetries: true,
+    fallbackLimit: limits.pageLimit - 1,
     includeHtml: true,
     maxBytes: limits.maxHtmlBytes,
     maxContentLength: limits.maxSourceChars,
     deadline: Date.now() + 120000,
     landing(page) {
+      if (page.status && page.status >= 400) throw new WebsiteHttpError(page.status);
       const decision = websiteDecision(l.website, page.url, l.name, page.content);
       if (decision === 'same') return;
       if (decision === 'refuse') return websiteIssues.refuse;
@@ -129,12 +184,31 @@ export async function collectAudit(db: DB, l: Company, transport: Transport = {}
       return websiteIssues.ask;
     },
   });
-  const { pages } = await readSite(guarded.startUrl.href, guarded.fetchPage, {
-    limit: limits.pageLimit - 1,
-    isAllowed: guarded.isAllowed,
+  // readSite normally absorbs homepage errors and can retry immediately. The
+  // queue schedules those retries. Linked pages remain best effort.
+  const home = await guarded.fetchPage(guarded.startUrl.href).catch((error) => {
+    if (move || guarded.websiteIssue === websiteIssues.refuse) return;
+    throw error;
   });
-  if (move || guarded.websiteIssue === websiteIssues.refuse)
-    return { reason: guarded.websiteIssue!, move };
+  if (!home) return { reason: guarded.websiteIssue!, move };
+  const attempted = home.fallbackAttempts ?? [];
+  const seen = new Set([guarded.startUrl.href, ...attempted].map(pageKey));
+  const { pages } = await readSite(home, guarded.fetchPage, {
+    limit: limits.pageLimit - 1 - attempted.length,
+    isAllowed: url => !seen.has(pageKey(url)) && guarded.isAllowed(url),
+  });
+  return { pages };
+}
+
+export async function collectAudit(db: DB, l: Company, transport: Transport = {}) {
+  if (isDnaExampleWebsite(l.website) || isProfileSiteUrl(l.website))
+    return { reason: 'Save the company’s own website.' };
+  const limits = getDnaLimits(db);
+  const site = await readAuditSite(l, limits, transport).catch((error) =>
+    websiteFailure(error, l.website),
+  );
+  if (!('pages' in site) || !site.pages) return { reason: site.reason, move: site.move };
+  const { pages } = site;
   const screen = providerScreen(providerPrivacy(db, l));
   const hide = (s: string) =>
     screen(s).replace(/\[(?:redacted|email|phone|name|hidden [a-z]+)\]/gi, '[...]');
@@ -148,7 +222,8 @@ export async function collectAudit(db: DB, l: Company, transport: Transport = {}
     const plain = page.contentType === 'text/plain';
     const html = plain ? plainHtml(page.content) : page.html;
     if (!html) return [];
-    const proof = (plain ? page.content : evidenceText(html))
+    const visible = plain ? page.content : evidenceText(html);
+    const proof = (page.supplemented && !plain ? supplementText(html, visible) : visible)
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, limits.maxSourceChars);

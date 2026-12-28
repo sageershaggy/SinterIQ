@@ -47,6 +47,11 @@ export function installDataAuditSchema(db: DB) {
     db.exec('ALTER TABLE audit_queue ADD COLUMN prior_check_id INTEGER');
   if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_queue') WHERE name='repair_key'").get())
     db.exec('ALTER TABLE audit_queue ADD COLUMN repair_key TEXT');
+  // Rollback snapshots from older versions restore missing fields as NULL.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_queue') WHERE name='retry_at'").get())
+    db.exec('ALTER TABLE audit_queue ADD COLUMN retry_at INTEGER');
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_queue') WHERE name='retry_until'").get())
+    db.exec('ALTER TABLE audit_queue ADD COLUMN retry_until INTEGER');
   if (
     !db.prepare("SELECT 1 FROM pragma_table_info('audit_control') WHERE name='repair_cursor'").get()
   )

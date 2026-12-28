@@ -5,7 +5,7 @@ import zlib from 'node:zlib';
 import { evidenceText } from './visible-text';
 import { contactCitationSql } from './contact-privacy';
 import { hash, now, websiteKey, type DB } from './database';
-import { checkedUrl, fetchWebsite, publicRequest, type WebsitePage } from './network';
+import { checkedUrl, fetchWebsite, publicRequest, WebsiteHttpError, type WebsitePage } from './network';
 import {
   categorize, crawlLimit, followRules, pageKey, parseRobotsTxt, readablePath, readSite,
   RobotsRefusal, type CrawledPage, type UnreadLink,
@@ -450,6 +450,7 @@ export function sameCompanyHost(start: URL, target: URL): boolean {
 export type RobotsRequestFn = (
   url: string,
   options?: {
+    robots?: boolean;
     deadline?: number;
     timeout?: number;
     maxBytes?: number;
@@ -469,6 +470,7 @@ export async function fetchRobotsPolicy(
   skipNetwork = false,
   requestFn: RobotsRequestFn = publicRequest,
   deadline?: number,
+  deferRetries = false,
 ): Promise<RobotsPolicy> {
   let robotsUrl: string;
   let robotsOrigin: URL;
@@ -493,6 +495,7 @@ export async function fetchRobotsPolicy(
         // Each attempt, redirects and DNS included, ends in time to leave the retry its share.
         const wait = Math.max(1, Math.min(8000, Math.ceil((deadline - Date.now()) / (2 - attempt))));
         const res = await requestFn(robotsUrl, {
+          robots: true,
           deadline: Math.min(deadline, Date.now() + wait),
           timeout: wait,
           maxBytes: 512 * 1024,
@@ -506,22 +509,30 @@ export async function fetchRobotsPolicy(
             return sameCompanyHost(robotsOrigin, target) || !isProfileSiteUrl(target.href);
           },
         });
+        if (deferRetries && (res.status >= 500 || res.status === 429 || res.status === 403 || res.status === 408))
+          throw new WebsiteHttpError(res.status);
         if (res.status >= 500 || res.status === 429) continue;
         if (res.status >= 200 && res.status < 300) body = res.text;
       }
       if (Date.now() >= deadline) break;
       return body ? parseRobotsTxt(body) : () => true;
     } catch (error) {
+      if (deferRetries) throw error;
       const failed = error as { code?: string; hostname?: string };
       missingHost = failed?.code === 'ENOTFOUND' && failed.hostname === robotsOrigin.hostname;
       if (error instanceof HttpError && error.status < 500 && error.status !== 429) break;
     }
   }
   // A network failure still refuses the whole site (RFC 9309), only its reason differs.
+  if (deferRetries) throw new HttpError(504, 'Website DNS or robots request timed out.');
   return Object.assign(() => false, missingHost ? { missingHost } : {});
 }
 
 export interface GuardedCompanyFetchOptions {
+  /** Remaining loads for a sparse landing page, charged to the caller's crawl. */
+  fallbackLimit?: number;
+  /** The audit queue owns retries and needs the original robots failure. */
+  deferRetries?: boolean;
   /** Only checks of a saved homepage can authorize changing sites. */
   landing?: (page: WebsitePage) => string | undefined;
   /** Ordinary research and qualification historically read the saved host directly. */
@@ -576,6 +587,7 @@ export async function createGuardedCompanyFetch(
     if (known) return known;
     const pending = fetchRobotsPolicy(
       target.href, options.fetchText, isCustomFetch && !options.robotsRequest, options.robotsRequest, deadline,
+      options.deferRetries,
     ).then(policy => {
       policies.set(target.origin, policy);
       return policy;
@@ -618,6 +630,7 @@ export async function createGuardedCompanyFetch(
     const cleanTarget = targetUrl.trim();
     const checked = checkedUrl(cleanTarget);
     const landing = !!options.landing && checked.href === start.href && site === start;
+    const fallbackLimit = landing ? options.fallbackLimit ?? 0 : 0;
     if (landing && websiteIssue) throw new HttpError(422, websiteIssue);
     const allowed = async (target: URL) => {
       if (!readablePath(target)) return false;
@@ -635,6 +648,7 @@ export async function createGuardedCompanyFetch(
     const page = await baseFetch(fetchTarget, {
       deadline,
       timeout,
+      fallbackLimit,
       maxBytes,
       ...(options.maxContentLength !== undefined
         ? { maxContentLength: options.maxContentLength }
@@ -642,10 +656,15 @@ export async function createGuardedCompanyFetch(
       ...(options.includeHtml ? { includeHtml: true } : {}),
       ...(options.allowShortPage ? { allowShortPage: true } : {}),
       onShortPage: text => {
-        if (landing) websiteIssue = parkedLanding(text) ? websiteIssues.refuse : websiteIssues.short;
+        if (!landing) return;
+        websiteIssue = parkedLanding(text) || isGamblingOrHackedText(text) ? websiteIssues.refuse : websiteIssues.short;
+        if (fallbackLimit && websiteIssue === websiteIssues.refuse) throw new HttpError(422, websiteIssue);
       },
       ...(landing && options.measureHealth ? { measureHealth: true } : {}),
-      allowUrl: target => (!allowRedirect || allowRedirect(target)) && allowed(target),
+      allowUrl: target => (!allowRedirect || allowRedirect(target)) &&
+        (fallbackLimit && target.pathname === '/sitemap.xml'
+          ? allowUrl(target, deadline, landing)
+          : allowed(target)),
     });
     // Re-check final URL after any redirects (also guards custom test fetch stubs).
     const finalChecked = checkedUrl(page.url);

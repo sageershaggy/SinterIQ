@@ -4,6 +4,10 @@ import { profileSiteInfo } from '../shared/dna';
 import { pipeline, Transform, type Readable } from 'node:stream';
 import http from 'node:http';
 import https from 'node:https';
+import { isIP } from 'node:net';
+import { TLSSocket } from 'node:tls';
+import { X509Certificate } from 'node:crypto';
+import { websiteChain } from './website-issuer';
 import dns from 'node:dns/promises';
 import { isPublicIp, publicUrl } from '../shared/public-url';
 export { isPublicIp };
@@ -17,7 +21,8 @@ import {
   unreadablePage,
 } from './response-text';
 import { visibleText } from './visible-text';
-import { categorize, readablePath } from './crawl';
+import { categorize, crawlLimit, pageKey, readablePath } from './crawl';
+import { sitemapLocations, supplementText } from './website-fallback';
 import {
   siteHealthByteLimit,
   siteHealthMeasurements,
@@ -77,12 +82,17 @@ type RequestOptions = {
   followRedirects?: boolean;
   /** Only public website reads inspect HTML for a redirect. */
   websiteRedirects?: boolean;
+  /** Public robots rules need the same TLS and HTTP handling as the website. */
+  robots?: boolean;
   /** Applied before DNS for the initial request and every redirect. */
   allowUrl?: (url: URL) => boolean | Promise<boolean>;
 };
 
 // Both buffered requests and streaming downloads use a fresh socket pinned to a checked IP.
-async function openPinned(url: URL, options: RequestOptions): Promise<http.IncomingMessage> {
+async function openPinned(url: URL, options: RequestOptions, tls?: {
+  capture?: (leaf: Buffer) => void;
+  ca?: string[];
+}): Promise<http.IncomingMessage> {
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   function withinDeadline(limit: number) {
     if (options.deadline === undefined) return limit;
@@ -121,6 +131,8 @@ async function openPinned(url: URL, options: RequestOptions): Promise<http.Incom
       {
         method: options.method || 'GET',
         agent: false,
+        ...(url.protocol === 'https:' && !isIP(hostname) && { servername: url.hostname }),
+        ...(tls && { rejectUnauthorized: true, allowPartialTrustChain: false, ca: tls.ca }),
         headers: {
           'User-Agent': 'InnovistaResearchAI/2.0',
           'Accept-Encoding': 'identity',
@@ -142,6 +154,15 @@ async function openPinned(url: URL, options: RequestOptions): Promise<http.Incom
     const connectMs = options.connectTimeout ?? 10000;
     let connecting = false;
     request.on('socket', (socket) => {
+      // Node destroys a rejected socket before the request error. Observe the peer
+      // before that verification callback without changing the verification result.
+      if (tls?.capture && socket instanceof TLSSocket)
+        socket.prependOnceListener('secure', () => {
+          // getPeerX509Certificate() here can leave Node's subsequent hostname
+          // check with an empty certificate. Copy the DER via the legacy API.
+          const leaf = socket.getPeerCertificate()?.raw;
+          if (leaf) tls.capture!(leaf);
+        });
       if (!socket.connecting) return;
       connecting = true;
       const deadline = setTimeout(() => {
@@ -168,6 +189,39 @@ async function openPinned(url: URL, options: RequestOptions): Promise<http.Incom
     });
     request.end(options.body);
   });
+}
+
+async function openWebsite(url: URL, options: RequestOptions) {
+  if (url.protocol !== 'https:') return openPinned(url, options);
+  let leaf: Buffer | undefined;
+  const deadline = Math.min(options.deadline ?? Infinity, Date.now() + (options.timeout ?? 12000));
+  const bounded = { ...options, deadline };
+  try {
+    return await openPinned(url, bounded, { capture: cert => { leaf = cert; } });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (!leaf || (code !== 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY' && code !== 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'))
+      throw error;
+    const ca = await websiteChain(new X509Certificate(leaf), async address => {
+      // One HTTP GET, no redirects, no caller headers. publicStream validates and pins DNS.
+      const { status, body } = await publicStream(address, {
+        deadline: Math.min(deadline, Date.now() + 3000), signal: options.signal, maxBytes: 64 * 1024,
+      });
+      if (status !== 200) {
+        body.destroy();
+        throw error;
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of body) chunks.push(chunk);
+      return Buffer.concat(chunks);
+    }).catch((cause: NodeJS.ErrnoException) => {
+      if (cause instanceof UnsentTimeout || cause?.name === 'AbortError' || cause?.code === 'ETIMEDOUT')
+        throw cause;
+      return undefined;
+    });
+    if (!ca) throw error;
+    return openPinned(url, bounded, { ca });
+  }
 }
 
 export interface StreamResponse {
@@ -211,15 +265,25 @@ async function performPublicRequest(
   if (options.allowUrl && !(await options.allowUrl(url))) {
     throw new HttpError(400, 'Website address is outside the allowed crawl.');
   }
-  const res = await openPinned(url, { ...options, timeout: options.timeout || 12000 });
+  const website = (options.websiteRedirects || options.robots) && options.method !== 'POST';
+  const open = website ? openWebsite : openPinned;
+  const res = await open(url, { ...options, timeout: options.timeout || 12000 }).catch(error => {
+    if (website && error?.code === 'CERT_HAS_EXPIRED')
+      throw Object.assign(new HttpError(422, expiredWebsiteCertificate), { code: error.code });
+    throw error;
+  });
   const status = res.statusCode || 502;
   const type = String(res.headers['content-type'] || '');
   const consume = isEventStream(status, type) ? options.onEventStreamChunk : undefined;
   const ok = status >= 200 && status < 300;
   const chunks: Buffer[] = [];
   let size = 0;
+  // Only successful website responses need a body. A large redirect or block
+  // page must not hide its Location or status behind a size or decoding error.
+  const skipBody = website && !ok;
+  if (skipBody) res.destroy();
   try {
-    for await (const chunk of decodedBody(res)) {
+    for await (const chunk of skipBody ? [] : decodedBody(res)) {
       size += chunk.length;
       if (size > (options.maxBytes || 1_000_000))
         throw new HttpError(413, 'The remote response is too large.');
@@ -341,6 +405,10 @@ export function extractSiteLinks(html: string, base: string): SiteLink[] {
 
 export interface WebsitePage {
   url: string;
+  /** Additional loads spent finding this page, including the sitemap and failed candidates. */
+  fallbackAttempts?: string[];
+  /** Re-extract only the same published fields when building audit proof. */
+  supplemented?: boolean;
   /** Verified response media type. Missing on older cached pages. */
   contentType?: string;
   content: string;
@@ -382,7 +450,7 @@ function pageRedirect(html: string, current: URL) {
   let script: string | undefined;
   for (const [tag, body] of head.matchAll(/<script\b[^<>]*>([\s\S]*?)(?:<\/script\s*>|$)|<meta\b[^<>]{1,4096}>/gi)) {
     if (body !== undefined) {
-      const literal = /^\s*(?:window\.)?location\s*(?:=\s*(['"])([^'"\\\r\n]+)\1|\.replace\(\s*(['"])([^'"\\\r\n]+)\3\s*\))\s*;?\s*$/.exec(body);
+      const literal = /^\s*(?:window\.)?location\s*(?:(?:\.href\s*)?=\s*(['"])([^'"\\\r\n]+)\1|\.(?:assign|replace)\(\s*(['"])([^'"\\\r\n]+)\3\s*\))\s*;?\s*$/.exec(body);
       if (literal && /<\/script\s*>$/i.test(tag)) script = literal[2] ?? literal[4];
       continue;
     }
@@ -400,20 +468,100 @@ function pageRedirect(html: string, current: URL) {
   if (script && websiteText(html).length < 80) return script;
 }
 
+export class WebsiteHttpError extends HttpError {
+  constructor(readonly remoteStatus: number) {
+    super(422, 'The website could not be read (HTTP ' + remoteStatus +
+      '). Attach a document or paste source text instead.');
+  }
+}
+
+export const expiredWebsiteCertificate =
+  "The website's security certificate has expired. Check it in a browser.";
+export class ShortWebsiteError extends HttpError {
+  constructor() {
+    super(
+      422,
+      'The website builds its pages with JavaScript and could not be read. Check it in a browser.',
+    );
+  }
+}
+
+interface WebsiteOptions {
+  measureHealth?: boolean;
+  deadline?: number;
+  maxBytes?: number;
+  timeout?: number;
+  maxContentLength?: number;
+  includeHtml?: boolean;
+  /** A short contact card can have a mailto: or tel: link and almost no visible text. */
+  allowShortPage?: boolean;
+  onShortPage?: (text: string) => void;
+  allowUrl?: (url: URL) => boolean | Promise<boolean>;
+  /** Extra loads available on a landing page. Linked pages never start another crawl. */
+  fallbackLimit?: number;
+}
+
+async function findReadablePage(base: URL, options: WebsiteOptions, limit: number) {
+  const attempts: string[] = [];
+  const seen = new Set([pageKey(base.href)]);
+  const deadline = options.deadline ?? Date.now() + (options.timeout ?? 12000);
+  const allowed = (url: URL) => url.origin === base.origin && (options.allowUrl?.(url) ?? true);
+  const candidates: URL[] = [];
+  const add = (path: string) => {
+    const url = URL.parse(path, base);
+    if (!url || url.origin !== base.origin || url.username || url.password || !readablePath(url))
+      return;
+    url.hash = '';
+    const key = pageKey(url.href);
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push(url);
+  };
+  const common = ['/contact', '/contact-us', '/about', '/about-us'];
+  if (limit > 1) {
+    const sitemap = new URL('/sitemap.xml', base);
+    attempts.push(sitemap.href);
+    const response = await publicRequest(sitemap.href, {
+      websiteRedirects: true,
+      followRedirects: false,
+      allowUrl: allowed,
+      deadline,
+      timeout: options.timeout,
+      maxBytes: Math.min(options.maxBytes ?? Infinity, 512 * 1024),
+    }).catch(() => undefined);
+    if (response?.status === 200) {
+      const paths = sitemapLocations(response.text);
+      // Prefer identified company pages, then other locations (e.g. localized paths).
+      const available = Math.max(1, limit - 1 - common.length);
+      for (const path of paths) {
+        if (candidates.length >= available) break;
+        const url = URL.parse(path, base);
+        if (url && categorize(url.href) !== 'other') add(path);
+      }
+      for (const path of paths) {
+        if (candidates.length >= available) break;
+        add(path);
+      }
+    }
+  }
+  for (const path of common) add(path);
+  for (const url of candidates) {
+    if (attempts.length >= limit || Date.now() >= deadline) break;
+    attempts.push(url.href);
+    const page = await fetchWebsite(url.href, {
+      ...options,
+      deadline,
+      fallbackLimit: 0,
+      onShortPage: undefined,
+      allowUrl: allowed,
+    }).catch(() => undefined);
+    if (page) return { ...page, fallbackAttempts: attempts };
+  }
+}
+
 export async function fetchWebsite(
   raw: string,
-  options: {
-    measureHealth?: boolean;
-    deadline?: number;
-    maxBytes?: number;
-    timeout?: number;
-    maxContentLength?: number;
-    includeHtml?: boolean;
-    /** A short contact card can have a mailto: or tel: link and almost no visible text. */
-    allowShortPage?: boolean;
-    onShortPage?: (text: string) => void;
-    allowUrl?: (url: URL) => boolean | Promise<boolean>;
-  } = {},
+  options: WebsiteOptions = {},
 ): Promise<WebsitePage> {
   const start = performance.now();
   const maxBytes =
@@ -427,12 +575,7 @@ export async function fetchWebsite(
   });
   const durationMs = performance.now() - start;
   if (response.status < 200 || response.status >= 300)
-    throw new HttpError(
-      422,
-      'The website could not be read (HTTP ' +
-        response.status +
-        '). Attach a document or paste source text instead.',
-    );
+    throw new WebsiteHttpError(response.status);
   const contentType = response.contentType.split(';', 1)[0].trim().toLowerCase();
   if (!['text/html', 'text/plain', 'application/xhtml+xml'].includes(contentType))
     throw new HttpError(
@@ -440,19 +583,24 @@ export async function fetchWebsite(
       'This URL does not serve a readable web page. Upload documents through the source library.',
     );
   const isHtml = contentType !== 'text/plain';
-  const text = isHtml ? websiteText(response.text) : response.text.trim();
+  const original = isHtml ? websiteText(response.text) : response.text.trim();
+  const supplemented = isHtml && original.length < 80;
+  const text = supplemented ? supplementText(response.text, original) : original;
   // Markup can hide a page whose own words were lost to a wrong or missing charset.
   if (isGarbled(text)) throw new HttpError(422, unreadablePage);
   if (text.length < 80 && !options.allowShortPage) {
     options.onShortPage?.(text);
-    throw new HttpError(
-      422,
-      'The page has too little readable text. Paste its content or upload a document.',
-    );
+    const limit = options.fallbackLimit ?? (checkedUrl(raw).pathname === '/' ? crawlLimit : 0);
+    if (limit > 0) {
+      const page = await findReadablePage(new URL(response.url), options, limit);
+      if (page) return page;
+    }
+    throw new ShortWebsiteError();
   }
   const maxContent = options.maxContentLength ?? 30000;
   return {
     url: response.url,
+    ...(supplemented ? { supplemented: true } : {}),
     contentType,
     content: text.slice(0, maxContent),
     truncated: text.length > maxContent,

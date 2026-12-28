@@ -10,7 +10,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import request from 'supertest';
 import { schemaGuard } from '../services/agy-bridge/input';
 import { modelFor, ModelAccessError, parseAgyOutput } from '../services/agy-bridge/agy';
-import { activeCompany, undoAudit } from '../server/audit-company';
+import { activeCompany, undoAudit, type Transport } from '../server/audit-company';
+import { WebsiteHttpError } from '../server/network';
 import {
   auditPrompt,
   combineReaders,
@@ -268,7 +269,7 @@ test('restart waits for lease expiry, recovers interrupted work and sends missin
   assert.equal(db.prepare('SELECT count(*) FROM ai_usage_events').pluck().get(), 0);
 });
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, transport: Transport = {}) {
   const f = fixture(t);
   const { db, secrets } = f;
   const state = {
@@ -401,6 +402,7 @@ async function setup(t: TestContext) {
         truncated: false,
       };
     },
+    ...transport,
   });
   return {
     ...f,
@@ -413,6 +415,166 @@ async function setup(t: TestContext) {
     },
   };
 }
+
+test('missing website goes to BDA, 403 fails once, and missing redirect hosts do not condemn the saved address', async (t) => {
+  const { db, runner, add, begin, state } = await setup(t, {
+    fetchText: undefined,
+    robotsRequest: async (url) => {
+      if (new URL(url).hostname === 'workshop-tools.de')
+        throw Object.assign(Error('private'), { code: 'ENOTFOUND', hostname: 'workshop-tools.de' });
+      return { status: 200, text: '' };
+    },
+    fetchWebsite: async (url) => {
+      if (url.includes('tools1')) throw new WebsiteHttpError(403);
+      throw Object.assign(Error('private'), { code: 'ENOTFOUND', hostname: 'cdn.example.org' });
+    },
+  });
+  const missing = await add();
+  const blocked = await add(1);
+  const away = await add(2);
+  await begin();
+  for (let i = 0; i < 5; i++) await runner.runNext();
+  const row = db.prepare(
+    'SELECT state,attempts,last_error FROM audit_queue WHERE project_id=1 AND lead_id=?',
+  );
+  const reason = "The website address does not exist any more. Find the company's current website.";
+  assert.deepEqual(row.get(missing), { state: 'held', attempts: 1, last_error: reason });
+  assert.equal(auditRepairNote(db, activeCompany(db, 1, missing)!), reason);
+  assert.deepEqual(row.get(blocked), {
+    state: 'failed',
+    attempts: 1,
+    last_error: 'The website blocks automated reading. Check it in a browser.',
+  });
+  assert.equal((row.get(away) as { state: string }).state, 'failed');
+  assert.deepEqual(state.ops, []);
+  for (const table of ['company_checks', 'dna_runs', 'dna_sources'])
+    assert.equal(
+      db
+        .prepare('SELECT count(*) FROM ' + table)
+        .pluck()
+        .get(),
+      0,
+    );
+});
+
+test('expired certificates on robots fail once without a check or DNA run', async (t) => {
+  const { db, runner, add, begin, state } = await setup(t, {
+    fetchText: undefined,
+    robotsRequest: async () => {
+      throw Object.assign(Error('private'), { code: 'CERT_HAS_EXPIRED' });
+    },
+  });
+  await add();
+  await begin();
+  await runner.runNext();
+  assert.deepEqual(db.prepare('SELECT state,attempts,last_error FROM audit_queue').get(), {
+    state: 'failed',
+    attempts: 1,
+    last_error: "The website's security certificate has expired. Check it in a browser.",
+  });
+  assert.equal(state.reads, 0);
+  assert.deepEqual(state.ops, []);
+  for (const table of ['company_checks', 'dna_runs', 'dna_sources'])
+    assert.equal(db.prepare('SELECT count(*) FROM ' + table).pluck().get(), 0);
+});
+
+for (const cause of ['timeout', '429', '503', 'robots'] as const) {
+  test(
+    'audit defers ' + cause + ' without blocking the next company and stops after three attempts',
+    async (t) => {
+      let calls = 0;
+      const { db, runner, add, begin, state } = await setup(t, {
+        fetchText: undefined,
+        robotsRequest: async (url) => {
+          if (cause === 'robots' && url.includes('tools.de')) {
+            calls++;
+            return { status: 503, text: '' };
+          }
+          return { status: 404, text: '' };
+        },
+        fetchWebsite: async (url) => {
+          if (url.includes('tools1')) throw new WebsiteHttpError(403);
+          calls++;
+          if (cause === 'timeout') throw Object.assign(Error(), { code: 'ETIMEDOUT' });
+          throw new WebsiteHttpError(Number(cause));
+        },
+      });
+      const id = await add();
+      await add(1);
+      newDna(db, id);
+      const read = () =>
+        db
+          .prepare(
+            'SELECT state,attempts,retry_at,retry_until,updated_at,done_day FROM audit_queue WHERE project_id=1 AND lead_id=?',
+          )
+          .get(id) as {
+          state: string;
+          attempts: number;
+          retry_at: number;
+          retry_until: number;
+          updated_at: number;
+          done_day: string | null;
+        };
+      await begin(1);
+      await runner.runNext();
+      const end = read().retry_until;
+      assert.ok(end > Date.now() + 23 * 3600000 && end <= Date.now() + 24 * 3600000);
+      for (const [index, hours] of [2, 18].entries()) {
+        const row = read();
+        assert.equal(row.state, 'queued');
+        assert.equal(row.attempts, index + 1);
+        assert.equal(row.done_day, null);
+        assert.equal(row.retry_until, end);
+        assert.ok(Math.abs(row.retry_at - row.updated_at - hours * 3600000) < 1000);
+        await runner.runNext();
+        assert.equal(auditProgress(db).failed, 1);
+        assert.equal(calls, index + 1);
+        db.prepare('UPDATE audit_queue SET retry_at=1 WHERE project_id=1 AND lead_id=?').run(id);
+        await runner.runNext();
+      }
+      assert.equal(read().state, 'failed');
+      assert.equal(read().attempts, 3);
+      assert.equal(calls, 3);
+      assert.deepEqual(state.ops, []);
+      assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 0);
+      assert.equal(db.prepare('SELECT count(*) FROM dna_runs').pluck().get(), 1);
+    },
+  );
+}
+
+test('a successful retry writes one check and reuses unchanged DNA', async (t) => {
+  const { db, runner, add, begin, state } = await setup(t);
+  const id = await add();
+  const run = newDna(db, id);
+  state.failure = 'website';
+  await begin();
+  await runner.runNext();
+  assert.equal(state.reads, 1);
+  assert.equal(activeCompany(db, 1, id)!.check_id, null);
+  state.failure = '';
+  db.prepare('UPDATE audit_queue SET retry_at=1 WHERE project_id=1 AND lead_id=?').run(id);
+  await runner.runNext();
+  await runner.runNext();
+  assert.equal(state.reads, 2);
+  assert.equal(auditProgress(db).checked, 1);
+  assert.equal(activeCompany(db, 1, id)!.run, run);
+  assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 1);
+});
+
+test('a paused audit never starts another website attempt after the retry window', async (t) => {
+  const { db, runner, add, begin, state } = await setup(t);
+  await add();
+  state.failure = 'website';
+  await begin();
+  await runner.runNext();
+  configureAudit(db, { ...start, running: false });
+  db.exec('UPDATE audit_queue SET retry_at=1, retry_until=2');
+  configureAudit(db, start);
+  await runner.runNext();
+  assert.equal(state.reads, 1);
+  assert.equal(auditProgress(db).failed, 1);
+  assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 0);
+});
 
 test('1010279: retiring proof voids Checked and wakes the idle runner only once', async (t) => {
   const { db, runner, state, add, begin } = await setup(t);
@@ -1083,7 +1245,10 @@ for (const failure of [
         db.exec(
           "CREATE TRIGGER abort_audit BEFORE INSERT ON audit_journal BEGIN SELECT RAISE(ABORT,'private detail'); END",
         );
-      for (let i = 0; i < 5; i++) await runner.runNext();
+      for (let i = 0; i < 5; i++) {
+        if (failure === 'website') db.exec('UPDATE audit_queue SET retry_at=0');
+        await runner.runNext();
+      }
       const attempts = ['lost', 'record', 'apply'].includes(failure) ? 1 : 3;
       assert.deepEqual(db.prepare('SELECT state,attempts FROM audit_queue').get(), {
         state: 'failed',
