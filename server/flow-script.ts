@@ -23,7 +23,7 @@ import {
   matchesLabel,
   uncertain,
 } from './flow-intake';
-import { type HiddenLimit, maskDetails, screenPage, strings } from './flow-citations';
+import { type HiddenLimit, screenDetails, screenPage, strings } from './flow-citations';
 import { currentOwnPages, quoteFinder, quoteMatchesSource, type FindQuote } from './dna-proof';
 import { safeWebsiteUrl } from './enrich';
 import {
@@ -54,7 +54,7 @@ basis: copy a specific task or service from facts into basis and into story. Lin
 Use two distinct row values verbatim from the customer's own messages or submitted form, chosen options, source cards, handled tasks or board tasks. Never use the search, assistant or post as submitted information. Read each complete reply. Keep its exclusions and conditions. If a choice is unclear, leave basis empty. Show what changed on screen and what staff still need to check. Never turn a preference into a reservation or a question into consent. Match each row to its own response. In advisor acknowledge two concrete details and use “I’ll” for the internal check, keeping the action and object clear. Start next with Check, Compare, Review or Verify. Use notes only for submitted text, pending checks or board owner and date. For an owner review omit the day and use the morning. For a customer with no published hours use 22:20 and evening lighting.`;
 
 const directions: Record<StoryType, string> = {
-  1: 'Customer asks what to send. Say “This demo assistant” and explain which decision the reply changes. When the site requests plans and photos and both are missing, ask “Could you send the plans and photos?” Show the two sample attachments. Have staff explain what they’ll compare across them. For a document intake you may instead describe how the demo collects the details into one summary for the team. Quote the specific service in basis. Use a channel explicitly invited for that request. Respect channel restrictions. If none fits, leave basis empty. Name the quoted service and what the buyer already has. Ask one supported question that yields two useful card values from replies or attachments. A group count such as “three visitors” in the opening can supply one. If two values are unavailable, leave basis empty. Start with the specific reason for the enquiry. Ask for a time only if it changes which option staff will check. Leave basis empty if none of the supported questions fits the site’s instructions. Prefer the site’s intake list, then its form fields. Ask about timing or group size only when it changes the check. sample answers each part. Attachments only for requested PDFs or photos, with short sample labels. siteRule is one verbatim instruction to bring or send an item or check with an insurer, otherwise empty for IMT’s neutral acknowledgement. End title with enquiry. Ask only for missing items. Use the quoted channel for this request.',
+  1: 'Customer asks what to send. Say “This demo assistant” and explain which decision the reply changes. When the site requests plans and photos and both are missing, ask “Could you send the plans and photos?” Show the two sample attachments. Have staff explain what they’ll compare across them. Keep the approved Active Auto narration. Otherwise explain which check the two documents make possible. Quote the specific service in basis. Use a channel explicitly invited for that request. Respect channel restrictions. If none fits, leave basis empty. Name the quoted service and what the buyer already has. Ask one supported question that yields two useful card values from replies or attachments. A group count such as “three visitors” in the opening can supply one. If two values are unavailable, leave basis empty. Start with the specific reason for the enquiry. Ask for a time only if it changes which option staff will check. Leave basis empty if none of the supported questions fits the site’s instructions. Prefer the site’s intake list, then its form fields. Ask about timing or group size only when it changes the check. When only plans and photos are requested, set sample to “Attached.” Use Plans and Photos as separate row values matching the attachment labels. For text questions, answer each part. Attachments only for requested PDFs or photos, with short sample labels. siteRule is one verbatim instruction to bring or send an item or check with an insurer, otherwise empty for IMT’s neutral acknowledgement. End title with enquiry. Ask only for missing items. Use the quoted channel for this request.',
   2: 'Staff gather one request. Supply 3-4 distinct source cards with a short detail each, combining into one summary. Combine values for one case across sources. Identify one decision the combined details support. Show how one preference affects the comparison. Repeat one sample reference on every card, e.g. “Shipment F24 · Two pallets”.',
   3: 'Customer explores a fresh concept. Supply a quoted headline, two or three distinct listed services, then a sample enquiry and preference for the form. Follow one listed service into the form. Show how the preference guides the next check. Name the selected service in the form. Use the buyer’s natural verb for the listed service. Repeat the request in the form. Have the buyer ask about a choice the form offers. Show how the submitted preference narrows the team’s options.',
   4: 'Customer completes one listed task (booking, quote, order status or check-in). Give exactly three steps, each a label and an illustrative choice. Done means the request is complete, never a confirmed booking. Carry two choices into a pending request. State what still needs approval.',
@@ -237,28 +237,56 @@ function flowScreen(db: DB, lead: Lead) {
   return providerScreen(flowPrivacy(db, lead));
 }
 
+function screenSources(
+  db: DB,
+  lead: Lead,
+  screen: ReturnType<typeof flowScreen>,
+  onHiddenLimit: HiddenLimit,
+  labels: string[],
+) {
+  const pages = currentOwnPages(db, lead);
+  const sources = new Map<number, ReturnType<typeof screenDetails>>();
+  const hiddenNames = new Set<string>();
+  for (const page of pages.values()) {
+    const source = screenDetails(page.text, screen, onHiddenLimit, labels);
+    sources.set(page.id, source);
+    for (const names of source.cards.values())
+      for (const name of names) hiddenNames.add(name.toLowerCase());
+  }
+  // Summaries and service copy can repeat a card name without its cue.
+  const screened = new Map<string, string>();
+  const mask = (source: string) => {
+    let value = screened.get(source);
+    if (value === undefined) {
+      value = screenDetails(source, screen, onHiddenLimit, labels).text;
+      screened.set(source, value);
+    }
+    return value;
+  };
+  const repeatsName = (value: string) => {
+    const lower = value.normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
+    for (const name of hiddenNames) if (lower.includes(name)) return true;
+    return false;
+  };
+  return { pages, sources, screen, mask, repeatsName };
+}
+
 function selectEvidence(
   db: DB,
   lead: Lead,
   type: StoryType,
-  mask: (s: string) => string,
-  screen: ReturnType<typeof flowScreen>,
+  { pages, sources, screen, mask, repeatsName }: ReturnType<typeof screenSources>,
 ) {
-  const pages = currentOwnPages(db, lead);
   const findSource = quoteFinder(db, lead, pages);
   let missingContext = false;
   const find: FindQuote = (quote, sourceId) => {
     const page = findSource(quote, sourceId);
     if (!page) return;
-    // An excerpt can omit the extension beside a staff name or the linked
-    // digits beside a vanity number. Check against the screened page too.
+    // A quote can omit every cue on the original card. Verify even plain
+    // text against the same screened page that the website reviewer sees.
+    const source = sources.get(page.id)!;
     const screened = mask(quote);
-    const source = mask(page.text);
-    if (
-      source.includes('[phone]') &&
-      (/\d/.test(screened) || source.includes('[redacted]')) &&
-      !quoteMatchesSource(screened, source)
-    ) {
+    if (!quoteMatchesSource(screened, source.text) || repeatsName(screened)) {
       missingContext = true;
       return;
     }
@@ -310,7 +338,7 @@ function selectEvidence(
       siblings.push(...current);
   }
   const checkerPages = Array.from(pages.values(), (page) =>
-    screenPage(mask(page.text), passages.get(page.id)),
+    screenPage(sources.get(page.id)!.text, passages.get(page.id)),
   );
   const privateQuote = (quote: string) =>
     unsafe.test(quote) ||
@@ -411,18 +439,6 @@ export function flowContext(
     if (reason === 'time') hiddenTime = true;
     else hiddenLimit = true;
   };
-  // Reuse each screened source across the writer and both reviews, including
-  // when the same evidence also appears as an answer or service description.
-  const screened = new Map<string, string>();
-  const mask = (source: string) => {
-    let value = screened.get(source);
-    if (value === undefined) {
-      value = maskDetails(source, screen, onHiddenLimit);
-      screened.set(source, value);
-    }
-    return value;
-  };
-  const safe = (s: string) => s === mask(s) && !unsafe.test(s) && !reportsCapture(s);
   const displayNames: Record<string, [string, string]> = {
     'djis.edu.sa': ['Dar Jana International School', 'Dar Jana'],
     'agrl.co.uk': ['Advance Global Recruitment Ltd', 'AGR'],
@@ -430,6 +446,11 @@ export function flowContext(
     'ntsme.ae': ['Nts', 'NTS'],
   };
   const alias = displayNames[websiteKey(lead.website)];
+  const labels = [lead.name, lead.city, lead.country, alias?.[1] ?? ''];
+  const context = screenSources(db, lead, screen, onHiddenLimit, labels);
+  const { mask, repeatsName } = context;
+  const safe = (s: string) =>
+    s === mask(s) && !repeatsName(s) && !unsafe.test(s) && !reportsCapture(s);
   const company =
     line(60, 1).safeParse(lead.name).success &&
     safe(lead.name) &&
@@ -442,8 +463,7 @@ export function flowContext(
     db,
     lead,
     story_type,
-    mask,
-    screen,
+    context,
   );
   const facts = evidence.filter((e) => e.key !== 'tone').map((e) => e.quote);
   const tone = evidence.filter((e) => e.key === 'tone').map((e) => e.quote);
@@ -483,6 +503,7 @@ export function flowContext(
     service: {
       name,
       description:
+        repeatsName(description) ||
         unsafe.test(description.replace(/[\p{Sc}%]/gu, '')) ||
         reportsCapture(chosen.description.replaceAll('[phone]', '')) ||
         reportsCapture(description.replaceAll('[phone]', ''))

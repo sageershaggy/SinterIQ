@@ -1,7 +1,7 @@
 import { decodeHTML, decodeHTMLStrict } from 'entities';
 import { Parser } from 'htmlparser2';
 import { collectPhoneDigits, directoryPhone, flowPhoneSpans } from './flow-numbers';
-import { telephoneLinks } from './visible-text';
+import { contactLinks } from './visible-text';
 import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
 import type { DB } from './database';
@@ -76,7 +76,7 @@ export function flowPrivacy(db: DB, lead: Lead): ProviderPrivacy {
 // quoted '>' characters) become gaps even in a second, percent-decoded pass.
 function stripMarkup(text: string, gap: (part: string, offset: number) => string, maskLinks = false) {
   if (!text.includes('<')) return text;
-  const links = maskLinks ? telephoneLinks() : undefined;
+  const links = maskLinks ? contactLinks() : undefined;
   let result = '';
   let cursor = 0;
   let silent = false;
@@ -114,10 +114,11 @@ const tightenGap = (gap: string) => gap.replace(/\s/g, '');
 // Keep one character per gap until the clause check. A phone can span
 // lines, but a word on the next line does not qualify the previous one.
 const foldSpace = (gap: string) =>
-  /[\r\n\u0085\u2028\u2029]/u.test(gap) ? '\n' : gap.includes('\t') ? '\t' : ' ';
+  /[\r\n\u0085\u2028\u2029]/u.test(gap) ? '\n' : gap.includes('\t') ? '\t' : gap.includes('\v') ? '\v' : ' ';
 // Raw HTML excerpts can arrive independently of the page's evidenceText.
 const markupGap = (gap: string) =>
-  /<\/?(?:tr|li)\b/i.test(gap) ? '\n' : /<\/?(?:div|h[1-6]|p|td|th)\b/i.test(gap) ? '\t' : ' ';
+  /<\/?(?:tr|li)\b/i.test(gap) ? '\n' : /<\/?(?:div|h[1-6]|p|br)\b/i.test(gap) ? '\t' :
+    /<\/?(?:td|th)\b/i.test(gap) ? '\v' : ' ';
 function flowLayout(value: string) {
   for (let pass = 0; pass < 3 && value.includes('&'); pass++) {
     const decoded = decodeHTML(value);
@@ -368,7 +369,7 @@ export function providerScreen(
       normalized: string,
       phone: boolean,
     ) => string = () => '[redacted]',
-    field?: 'profile_url',
+    field?: 'profile_url' | 'flow_blocks',
   ) => {
     // Flow sends decoded copy. Other projections retain exact source offsets.
     raw = decode(raw);
@@ -381,7 +382,7 @@ export function providerScreen(
       const numbers = /[%\\&\u0080-\uffff]/.test(raw)
         ? detectionText(raw, true)
         : { text, start, end };
-      for (const [i, j] of flowPhoneSpans(numbers.text, known))
+      for (const [i, j] of flowPhoneSpans(numbers.text.replaceAll('\v', '\t'), known))
         spans.push([numbers.start?.[i] ?? i, numbers.end?.[j - 1] ?? j]);
     }
     // Also check the regular text below. A literal + can be significant in a saved value.
@@ -477,7 +478,9 @@ export function providerScreen(
       cursor = j;
     }
     const result = out + raw.slice(cursor);
-    return privacy?.maskShortPhones ? foldUnicode(result).replaceAll('\t', ' ') : result;
+    if (!privacy?.maskShortPhones) return result;
+    const layout = foldUnicode(result).replaceAll('\v', ' ');
+    return field === 'flow_blocks' ? layout : layout.replaceAll('\t', ' ');
   };
 }
 

@@ -4,6 +4,7 @@ import {
   couldHideTime,
   maskedTimeClause,
   maskPhoneNeighbours,
+  phoneCue,
   trailingHour,
   wholeAddress,
   wholeNumber,
@@ -14,11 +15,21 @@ const suffixes = new Set([...tlds, 'test', 'example', 'invalid', 'localhost']);
 type Screen = (
   text: string,
   redact: (original: string, offset: number, normalized: string, phone: boolean) => string,
+  field?: 'flow_blocks',
 ) => string;
 export type HiddenLimit = (reason: 'restriction' | 'time') => void;
 
 // Screen each complete source before extracting facts or building batches.
 export function maskDetails(text: string, screen: Screen, onHiddenLimit?: HiddenLimit) {
+  return screenDetails(text, screen, onHiddenLimit).text;
+}
+
+export function screenDetails(
+  text: string,
+  screen: Screen,
+  onHiddenLimit?: HiddenLimit,
+  labels: string[] = [],
+) {
   function redact(original: string, normalized = original, address = false) {
     if (onHiddenLimit) {
       if (limiting(original)) onHiddenLimit('restriction');
@@ -32,12 +43,20 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
         : '[masked-number]';
     return '[redacted]';
   }
-  const screened = screen(text, (original, _offset, normalized, phone) => {
-    if (!phone) return redact(original, normalized, wholeAddress.test(normalized));
-    if (trailingHour(normalized)) onHiddenLimit?.('time');
-    if (limiting(original)) onHiddenLimit?.('restriction');
-    return '[phone]';
-  }).replaceAll('[hidden phone]', () => {
+  const screened = screen(
+    text,
+    (original, _offset, normalized, phone) => {
+      if (!phone) {
+        const mask = redact(original, normalized, wholeAddress.test(normalized));
+        // Keep the reason for a redaction until the card has been identified.
+        return /@|mailto:/i.test(normalized) ? '[email]' + mask : mask;
+      }
+      if (trailingHour(normalized)) onHiddenLimit?.('time');
+      if (limiting(original)) onHiddenLimit?.('restriction');
+      return '[phone]';
+    },
+    'flow_blocks',
+  ).replaceAll('[hidden phone]', () => {
     onHiddenLimit?.('restriction');
     return '[phone]';
   });
@@ -58,59 +77,121 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
             /(?:^|[.!?\n])\s*$/.test(screened.slice(0, offset))))
       )
         return match;
-      return redact(match);
+      return (match.includes('@') ? '[email]' : '') + redact(match);
     },
   );
   // Keep line boundaries until the preceding context of every mask has
   // been checked. Names and addresses may span a folded line break.
-  const masked = withoutLinks
-    .replace(
-      /\b(?:Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.|contact|ask\sfor|therapist)\s(?:\p{Lu}[\p{L}'’-]+\s){1,2}\p{Lu}[\p{L}'’-]+|\b\p{Lu}\p{Ll}+\s\p{Lu}\p{Ll}+(?=\s(?:Head|Director)\sof)|(?<=Head\sof\s[\p{L}\s]{1,60},\s)\p{Lu}\p{Ll}+\s\p{Lu}\p{Ll}+/gu,
-      (match) => redact(match),
-    )
-    .replace(
-      /\b(?:Clinic\s\d+,\s)?(?:\p{Lu}[\p{L}'’-]+\s){1,3}(?:Street|Tower|Mall)\b|\b(?:(?:First|Second|Ground|\d+\w*)\sFloor|Suite\s\d+|Building\s\d+|P\.?O\.?\sBox\s\d+)\b/gu,
-      (match) => redact(match, match, true),
-    );
+  const masked = withoutLinks.replace(
+    /\b(?:Clinic\s\d+,\s)?(?:\p{Lu}[\p{L}'’-]+\s){1,3}(?:Street|Tower|Mall)\b|\b(?:(?:First|Second|Ground|\d+\w*)\sFloor|Suite\s\d+|Building\s\d+|P\.?O\.?\sBox\s\d+)\b/gu,
+    (match) => redact(match, match, true),
+  );
   if (onHiddenLimit && masked !== screened && maskedTimeClause(masked)) onHiddenLimit('time');
   const numbers = maskPhoneNeighbours(masked, (number) => {
     if (onHiddenLimit && couldHideTime(number)) onHiddenLimit('time');
   });
-  // A telephone link or a previous extraction can leave only a phone mask.
-  // Check the directory row after all number forms have been resolved.
-  const final = numbers
-    .split('\n')
-    .map((row, i, rows) => {
-      // A folded card can put "Name, Role" on a separate line. A bare
-      // neighbouring mask alone could also be an unrelated year or count.
-      if (!row.includes('[phone]')) {
-        const next = rows[i + 1] ?? '';
-        const extension = /^\(? *ext(?:n|ension)?\.? *:? *\[phone\]/i.test(next);
-        const adjacent =
-          /^\(? *(?:(?:tel|phone|mobile)\.? *:? *)?\[phone\]/i.test(next) ||
-          /\[phone\]\)?$/.test(rows[i - 1] ?? '');
-        if (!extension && !(adjacent && /[,|–—-] +\p{Lu}/u.test(row))) return row;
-      }
-      return row.replace(staffName, (name) =>
-        directoryLabel.test(name) || serviceLabel.test(name) ? name : redact(name),
-      );
-    })
-    .join('\n');
+  const { value, cards } = screenCards(numbers, labels, redact);
+  const final = value
+    .replace(/\[email\](?=\[(?:redacted|masked-number)\])/gi, '')
+    .replace(/\[(?:email|mailto)\]/gi, '[redacted]')
+    .replace(/\[tel\]/gi, '[phone]');
   if (onHiddenLimit && final !== masked && maskedTimeClause(final)) onHiddenLimit('time');
-  return final
-    .replaceAll('\n', ' ')
-    .replace(/(\[phone\])(\p{Pd})(?=\d{1,2}(?::\d{2}| ?[ap]\.?m\b))/giu, '$1 $2 ')
-    .replaceAll('[masked-number]', '[redacted]');
+  return {
+    cards,
+    text: final
+      .replace(/[\n\t]/g, ' ')
+      .replace(/(\[phone\])(\p{Pd})(?=\d{1,2}(?::\d{2}| ?[ap]\.?m\b))/giu, '$1 $2 ')
+      .replaceAll('[masked-number]', '[redacted]'),
+  };
 }
 
-// Only initials can carry a period through a name. Otherwise "Monday. Call"
-// or "PM. Reception" would consume the boundary of a deadline.
-const staffName =
-  /(?<![\p{L}\p{M}])\p{Lu}(?:\.|[\p{L}\p{M}'’-]*),? +(?:\p{Lu}(?:\.|[\p{L}\p{M}'’-]*) +){0,3}(?:de |da |del |van |von |al )?\p{Lu}[\p{L}\p{M}'’-]+/gu;
+const cardSize = 6;
+// Titles and explicit staff references also identify a person without a
+// directory. They do not turn surrounding About copy into a contact card.
+const staffCue = /\b(?:(?:dr|mr|mrs|ms|prof)\.|ask for|therapist|(?:head|director) of)\s/iu;
+const cardCue =
+  /\[(?:phone|email|mailto|tel)\]|(?<![\p{L}\p{M}])(?:direct|e[‐‑-]?mails?|mailto|ext(?:n|ensions?)?|contact(?:s|ez)?|enquir(?:y|ies)|inquir(?:y|ies)|courriel|messagerie|portable|renseignements|télécopie|t[eé]l[eé]fono|m[oó]vil|correo|contacto|consultas|extensi[oó]n|kontakt|mobil|durchwahl|anfragen|contatto|cellulare|interno|contato|celular|ramal|البريد|بريد|الهاتف|الجوال|مباشر|فاكس|تحويلة|للتواصل|اتصل|للاستفسارات|ईमेल|फ़ोन|फोन|मोबाइल|संपर्क|फैक्स|एक्सटेंशन)(?![\p{L}\p{M}])|電話|电话|連絡|联系|邮箱|メール|内線/iu;
+
+// Split out labels before looking for names. A flattened excerpt may have
+// "Jane Mercer Sales Manager Phone" with no punctuation between the fields.
 const directoryLabel =
-  /^(?:Parts Sales|Customer Service|Front Desk|Guest Services?|Duty Manager|(?:Sales|Lumberyard) Manager|Tech(?:nical)? Support|After Hours|Call Cent(?:re|er)|Maxi Taxi|(?:Contact|Phone|Call|Ring|Dial|AM|PM) Reception|Police Secours(?: Pour)?|SAMU Aide|Pompiers En)$/i;
-const serviceLabel =
-  /^(?:(?:Phone|(?:Trade )?Licence|CR) No|WhatsApp TRN|Send HELP|(?:\p{L}+ )?Customer Care Number|Complain Number|(?:Balance|Plan Validity|Offers) Check Code|Check \p{L}+ Unlimited Packs|IVR \p{L}+|\p{L}+ UK)$/iu;
+  /Parts Sales|Customer Service|Front Desk|Guest Services?|Duty Manager|Lumberyard Manager|Tech(?:nical)? Support|After Hours|Call Cent(?:re|er)|Maxi Taxi|Police Secours(?: Pour)?|SAMU Aide|Pompiers En|(?:Phone|(?:Trade )?Licence|CR) No|WhatsApp TRN|Send HELP|(?:\p{L}+ )?Customer Care Number|Complain Number|(?:Balance|Plan Validity|Offers) Check Code|Check \p{L}+ Unlimited Packs|IVR \p{L}+|\p{L}+ UK/u;
+const roles =
+  /(?:Senior|Junior|Regional|General|Business Development|Customer|Technical|IT|Human|Public|Account|Sales|Marketing|Operations|Finance|Support|Service|Office|Managing|Assistant|Executive|Product|Project|Branch|Area|Team|Department|Head(?= of\b)|Manager|President|Director|Coordinator|Specialist|Engineer|Supervisor|Representative|Consultant|Officer|Resources|Relations|Reception|Administration|Billing|Accounts|CEO|CFO|CTO|COO|VP|Staff|Therapist|Speech|Language|Therapy|Services|Parts|Care|Desk|Maintenance|Staffing|Recruitment|Workshop|Development|Business|Owner|Chief|Vice|Partner|Founder|Principal|Administrator|Agent|HR)/;
+const headings =
+  /Who To Call|Useful Numbers|Contact Us|About Us|Get In Touch|About|FAQ|Reviews|Frequently Asked Questions|Privacy Policy|Early Years|Just Listed|Book Now|Appointment|View All|(?:Opening|Business|Office|Working) Hours|(?:At|For|In|Please|Our|Us|Who|Why|What|How|I|Before|You|Every|All|Without|Start|Send|Book|Call|Ring|Dial|Name|Price(?= [A-Z]{3} \d)|Booking|Location|Sector|Headquarters|AM|PM|Phone|Mobile|Direct|Fax|Tel|E-?mail|WhatsApp|Contact|Extn?|Extension|Enquiries|Inquiries)/;
+const businessLabel =
+  /Process Outsourcing|Solar Energy|Facts|Company|Group|Safety|School|Portal|Workshops|Programme|Online|Zone|Management|Industry|Repairs?|Coating|Construction|Design|Insurance|Claims?|Intake|Warranty|Brands|Policy|Terms|Fleet|Breakdown|Body Work|Industrial|St(?=,)|Chasing/;
+const placesAndProducts =
+  /Al Quoz|San Diego|San Jose|Las Vegas|New York(?: City)?|Los Angeles|San Francisco|Abu Dhabi|Dubai Marina|United Arab Emirates|United Kingdom|Saudi Arabia|New Delhi|Hong Kong|South Africa|Land Cruiser|Range Rover|(?:BMW|Audi|Mercedes-Benz|Ford|Toyota|Samsung|Apple|Google|Microsoft) [\p{L}\d-]+(?: Pro| Plus| Max)?/u;
+// Only initials can carry a period. Never consume a deadline boundary.
+const staffName =
+  /(?<![\p{L}\p{M}\d])\p{Lu}(?:\.|[\p{L}\p{M}'’-]*),?(?: +(?:de |da |del |van |von |al )?\p{Lu}(?:\.|[\p{L}\p{M}'’-]+)(?![\p{L}\p{M}\d]))+/gu;
+
+function screenCards(value: string, labels: string[], redact: (name: string) => string) {
+  const blocks = [...value.matchAll(/[^\n\t]+/g)];
+  const cards = new Map<number, string[]>();
+  // The union of six-block windows reaches five neighbours in each
+  // direction. Only an actual cue can start another window.
+  for (const [index, [block]] of blocks.entries()) {
+    const reach = phoneCue.test(block) || cardCue.test(block) ? cardSize - 1 : 0;
+    if (!reach && !staffCue.test(block)) continue;
+    const last = Math.min(blocks.length - 1, index + reach);
+    for (let j = Math.max(0, index - reach); j <= last; j++) if (!cards.has(j)) cards.set(j, []);
+  }
+  if (!cards.size) return { value, cards };
+  const known = labels.filter(Boolean).map((label) => label.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'));
+  const phrases = [
+    ...known,
+    directoryLabel.source,
+    headings.source,
+    businessLabel.source,
+    placesAndProducts.source,
+    roles.source,
+  ];
+  const keep = new RegExp(
+    '(?<![\\p{L}\\p{M}\\d])(' + phrases.join('|') + ')(?![\\p{L}\\p{M}\\d])',
+    'giu',
+  );
+  let output = '';
+  let cursor = 0;
+  for (const [index, { 0: block, index: start }] of blocks.entries()) {
+    const names = cards.get(index);
+    if (!names || start < cursor) continue;
+    output += value.slice(cursor, start);
+    // A folded heading may contain one word on each of two lines.
+    const next = blocks[index + 1]?.[0];
+    if (
+      cards.has(index + 1) &&
+      /^\p{Lu}[\p{L}\p{M}'’-]+$/u.test(block) &&
+      /^\p{Lu}[\p{L}\p{M}'’-]+$/u.test(next)
+    ) {
+      const pair = block + ' ' + next;
+      if (!pair.match(keep)) {
+        names.push(pair);
+        output += redact(pair);
+        cursor = blocks[index + 1].index + next.length;
+        continue;
+      }
+    }
+    output += block
+      .split(keep)
+      .map((part, i) =>
+        i % 2
+          ? part
+          : part.replace(staffName, (name, offset: number) => {
+              const before = part.slice(Math.max(0, offset - 24), offset);
+              if (/^\p{Lu}{2,} \p{Lu}{2,}$/u.test(name) && /\bpartnership with $/i.test(before))
+                return name;
+              names.push(name);
+              return redact(name);
+            }),
+      )
+      .join('');
+    cursor = start + block.length;
+  }
+  return { value: output + value.slice(cursor), cards };
+}
 
 // Keep the exact layout already screened. A verified multi-sentence quote
 // can carry exceptions beyond its first sentence.

@@ -254,7 +254,7 @@ function durationRange(part: RegExpExecArray, text: string) {
 
 // A linked or saved number may already be a mask when we see its neighbours.
 // Read the whole clause before deciding which residual tokens can be shown.
-const phoneCue =
+export const phoneCue =
   /(?<!\p{L})(?:ph|t[eé]l(?:[eé]ph?one|efon)?|phones?|mob(?:ile)?|cell(?:phone)?|call(?:ing)?|fax|whats ?app|hotline|helpline|landline|dial(?:ling|ing)?|ring|appel\p{L}*|compos\p{L}*|poste|هاتف|جوال|واتساب|कॉल)(?!\p{L})/iu;
 // The label can be in any script and on either side of the number. Some
 // directory labels would otherwise pass the English plural count heuristic.
@@ -282,7 +282,7 @@ const quantityUnit = /^ (?:rooms?|days?|weeks?|years?|hours?|hrs?|minutes?|secon
 const vanityWord = String.raw`(?:\p{L}{3,}[\p{L}\d]*|[ \p{Pd}]${notUnit}\p{Lu}{3,}(?!\p{L}))`;
 const vanityEnd = new RegExp('^' + vanityWord, 'u');
 const wrappedPhone = /(?:\( *\[phone\] *\)|\[ *\[phone\] *\]|\[phone\])/.source;
-const adjacentPhones = new RegExp(wrappedPhone + '(?: *,? *' + wrappedPhone + ')+', 'g');
+const adjacentPhones = new RegExp(wrappedPhone + '(?:[ \\t]*,?[ \\t]*' + wrappedPhone + ')+', 'g');
 // Only bridge a line break for a vanity number immediately touching a
 // linked mask. Keep the original lines for the hidden-time check.
 const vanityToken = String.raw`\d{1,4}` + vanityWord;

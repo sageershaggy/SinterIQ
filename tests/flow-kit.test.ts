@@ -11,7 +11,7 @@ import { createApp } from '../server/app';
 import { generateData } from '../server/ai';
 import { projectConfig } from '../server/ai-task-config';
 import { checkFlowScript, checkInput, checkPrompt, sitePrompt } from '../server/flow-check';
-import { maskDetails, siteBatches, strings } from '../server/flow-citations';
+import { maskDetails, screenDetails, siteBatches, strings } from '../server/flow-citations';
 import { companyMovies, fileDirectory } from '../server/intro-video-render';
 import { canDo } from '../server/worker-pool';
 import { captionTiming } from '../shared/flow-timing';
@@ -287,6 +287,16 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     };
     if (type === 1) {
       assert.match(prompt.system, /Quote the specific service in basis\./);
+      assert.ok(
+        prompt.system.includes(
+          'Keep the approved Active Auto narration. Otherwise explain which check the two documents make possible.',
+        ),
+      );
+      assert.ok(
+        prompt.system.includes(
+          'When only plans and photos are requested, set sample to “Attached.” Use Plans and Photos as separate row values matching the attachment labels. For text questions, answer each part.',
+        ),
+      );
       assert.ok(
         prompt.system.includes(
           'Say “This demo assistant” and explain which decision the reply changes. When the site requests plans and photos and both are missing, ask “Could you send the plans and photos?” Show the two sample attachments. Have staff explain what they’ll compare across them.',
@@ -918,7 +928,13 @@ function noticeReview(t: TestContext) {
       ...fixture,
       dna: fixture.dna.map((a) =>
         phoneQuote && a.key === 'how_sell'
-          ? { ...a, answer: phoneQuote, quotes: [{ quote: phoneQuote }, ...a.quotes] }
+          ? // A mask in the answer would exclude the entire answer before
+            // the quote check. Keep the original answer for that fixture.
+            {
+              ...a,
+              answer: phoneQuote.includes('[redacted]') ? a.answer : phoneQuote,
+              quotes: [{ quote: phoneQuote }, ...a.quotes],
+            }
           : a,
       ),
     });
@@ -1205,6 +1221,145 @@ async function checkNumberRequests(
     }
   }
 }
+
+test('round 31 screens phone and email cards in the writer and both reviews, including detached quotes', async (t) => {
+  const run = noticeReview(t);
+  const heading = '<h3>Jane Mercer</h3>';
+  const role = '<p>Sales Manager</p>';
+  const email = '<a href="mailto:desk@example.test">desk@example.test</a>';
+  const mobile = '<a href="tel:5559999">5559999</a>';
+  const forbidden = /Jane|Mercer|5559999|889|desk@|mailto:|\[email\]/i;
+  for (const [html, expected] of [
+    [
+      heading +
+        '<ul><li>Sales Manager</li><li>Phone: 5559999</li><li>Email: ' +
+        email +
+        '</li></ul>',
+      '[redacted] Sales Manager Phone: [phone] Email: [redacted]',
+    ],
+    [heading + mobile, '[redacted] [phone]'],
+    [heading + '<ul><li>' + mobile + '</li></ul>', '[redacted] [phone]'],
+    [
+      '<h3>Jane Mercer – Sales Manager</h3><ul><li>Direct: 5559999</li></ul>',
+      '[redacted] – Sales Manager Direct: [phone]',
+    ],
+    [
+      '<h3>Jane Mercer – Sales Manager</h3><ul><li>Phone: 5559999</li></ul>',
+      '[redacted] – Sales Manager Phone: [phone]',
+    ],
+    [heading + role + '<ul><li>x889</li></ul>', '[redacted] Sales Manager [phone]'],
+    [
+      '<p>For enquiries please email Jane Mercer at desk@example.test</p>',
+      'For enquiries please email [redacted] at [redacted]',
+    ],
+    [
+      '<p>For enquiries please email Jane Mercer at [redacted]</p>',
+      'For enquiries please email [redacted] at [redacted]',
+    ],
+    [heading + role + '<p>' + email + '</p>', '[redacted] Sales Manager [redacted]'],
+    [heading + role + '<p>desk@example.test</p>', '[redacted] Sales Manager [redacted]'],
+    [heading + role + '<p>Direct</p>', '[redacted] Sales Manager Direct'],
+  ]) {
+    const page = evidenceText(html);
+    const saved = html.includes('889') ? '889' : '5559999';
+    for (const excerpt of [page.replace(/\s+/g, ' '), 'Jane Mercer']) {
+      await checkNumberRequests(
+        run,
+        page,
+        excerpt,
+        saved,
+        excerpt === 'Jane Mercer' ? 'context' : false,
+        forbidden,
+        () => expected,
+        null,
+      );
+    }
+  }
+});
+
+test('round 31 uses six adjacent blocks in either direction and keeps roles, products, places and unrelated stories', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const cue of [
+    'Phone',
+    'Tel',
+    'Mobile',
+    'Direct',
+    'Fax',
+    'Email',
+    'E-mail',
+    'WhatsApp',
+    'Ext',
+    'Extension',
+    'Contact',
+    'enquiries',
+    'Téléphone',
+    'Correo',
+    'هاتف',
+    'संपर्क',
+    '電話',
+    '[phone]',
+    '[mailto]',
+    '[tel]',
+  ]) {
+    const blocks = [
+      'Founded by Clara Winter.',
+      'Élodie Morel',
+      'Sales Manager',
+      'Technical Support',
+      'Contactless orders',
+      'Opening Hours',
+      cue,
+    ];
+    for (const ordered of [blocks, [...blocks].reverse()]) {
+      for (const html of [
+        ordered.map((v) => '<p>' + v + '</p>').join(''),
+        ordered.join('<br>'),
+        ordered.map((v) => '<tr><td>' + v + '</td></tr>').join(''),
+      ]) {
+        const result = screenDetails(evidenceText(html), screen);
+        assert.equal(result.cards.size, 6, html);
+        const expected = ordered
+          .join(' ')
+          .replace('Élodie Morel', '[redacted]')
+          .replace('[mailto]', '[redacted]')
+          .replace('[tel]', '[phone]');
+        assert.equal(result.text, expected, html);
+      }
+    }
+  }
+  const kept = [
+    'Contact Us',
+    'Juniper Ridge',
+    'Cedar Bay',
+    'New York',
+    'Abu Dhabi',
+    'BMW X5',
+    'Toyota Corolla',
+    'Customer Service',
+  ];
+  assert.equal(
+    screenDetails(kept.join(' | '), screen, undefined, ['Juniper Ridge', 'Cedar Bay']).text,
+    kept.join(' | '),
+  );
+  assert.equal(
+    maskDetails('Jane Price – Sales Manager\nDirect', screen),
+    '[redacted] – Sales Manager Direct',
+  );
+  const about = 'About Us\nOur founders Jane Mercer and Simon Ellis began in a workshop.';
+  assert.equal(maskDetails(about, screen), about.replace('\n', ' '));
+  assert.equal(
+    maskDetails('Jane Mercer\nSales Manager\nSimon Ellis\nFinance Director\nDirect', screen),
+    '[redacted] Sales Manager [redacted] Finance Director Direct',
+  );
+  for (const href of ['mailto:desk@example.test', 'tel:5559999']) {
+    const html = '<h3>Jane<br>Mercer</h3><p>Sales Manager</p><a href="' + href + '">Write</a>';
+    for (const source of [html, evidenceText(html)]) {
+      const masked = maskDetails(source, screen);
+      assert.doesNotMatch(masked, /Jane|Mercer|5559999|desk@|mailto|\[tel\]/i);
+      assert.match(masked, /Sales Manager Write/);
+    }
+  }
+});
 
 test('round 30 screens department extensions in lists, breaks, paragraphs and excerpts', async (t) => {
   const run = noticeReview(t);
@@ -1880,7 +2035,7 @@ test('round 26 screens vanity listings before the writer and both reviews', asyn
     '136294',
     true,
     /\bMAXI\b|\b13\b|6294/,
-    (s) => s.replace('13 MAXI 13 6294', '[phone]').replace('\n', ' '),
+    (s) => s.replace(/\s+/g, ' ').replace('13 MAXI 13 6294', '[phone]'),
   );
   for (const [label, phone] of [
     ['13 MAXI', '136294'],

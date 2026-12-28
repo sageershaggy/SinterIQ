@@ -1,5 +1,5 @@
 import { Parser } from 'htmlparser2';
-import { extensionLabel, linkHidesHours } from './flow-numbers';
+import { extensionLabel, linkHidesHours, phoneCue } from './flow-numbers';
 import { limiting } from './flow-restrictions';
 
 // Never shown as words, whatever the styles say.
@@ -119,26 +119,30 @@ export function hiddenFromProof(name: string, attrs: Record<string, string>) {
   return isHiddenPart(name, { ...attrs, style }) || hidesText(style);
 }
 
-// The target is lost once the page becomes plain text. Only replace a
-// numeric visible label, never a text-only instruction such as "Call us".
-export function telephoneLinks() {
+// Keep the kind of a contact link when its label gives no clue. Never copy
+// the target into proof, or replace a text-only instruction such as "Call us".
+export function contactLinks() {
   let start = -1;
   let depth = 0;
   let digits = '';
+  let mail = false;
   return {
     open(name: string, attrs: Record<string, string>, offset: number) {
       if (name !== 'a') return;
       if (depth) depth++;
-      else if (/^\s*tel:/i.test(attrs.href ?? '')) {
+      else if (/^\s*(?:tel|mailto):/i.test(attrs.href ?? '')) {
         start = offset;
         depth = 1;
+        mail = /^\s*mailto:/i.test(attrs.href);
         digits = attrs.href.replace(/\D/g, '');
       }
     },
     close(name: string, text: string) {
       if (name !== 'a' || !depth || --depth) return text;
       const label = text.slice(start).replace(/\s+/g, ' ').trim();
-      if (!/\p{N}/u.test(label)) return text;
+      if (!label) return text;
+      if (mail) return /@|\be-?mail\b/i.test(label) ? text : text + ' [mailto]';
+      if (!/\p{N}/u.test(label)) return phoneCue.test(label) ? text : text + ' [tel]';
       const hours = label.replace(/\D/g, '') !== digits && linkHidesHours(label);
       const mask = limiting(label) || hours ? '[hidden phone]' : '[phone]';
       // Keep only the cue when the entire extension is the clickable label.
@@ -150,15 +154,15 @@ export function telephoneLinks() {
 
 function collect(html: string, keepHidden: boolean, proof = false) {
   let text = '';
-  const links = proof ? telephoneLinks() : undefined;
+  const links = proof ? contactLinks() : undefined;
   let skipped = 0;
-  // Keep each visible list item and table row together for contact screening.
-  // Preserve a block break after digits so the next block can't supply a
-  // count noun. Unlike a newline this keeps contact labels on the same row.
+  // Keep proof blocks until Flow has screened contact cards. A cell break
+  // after digits prevents a count noun in the next cell, but stays in the row.
   const gap = (name: string) => {
     if (!proof || skipped) return ' ';
     if (name === 'li' || name === 'tr') return '\n';
-    return /^(?:div|h[1-6]|p|td|th)$/.test(name) ? '\t' : ' ';
+    if (name === 'td' || name === 'th') return '\v';
+    return /^(?:div|h[1-6]|p|br)$/.test(name) ? '\t' : ' ';
   };
   const stack: boolean[] = [];
   const parser = new Parser(
@@ -177,7 +181,7 @@ function collect(html: string, keepHidden: boolean, proof = false) {
         if (stack.pop()) skipped--;
       },
       ontext(data) {
-        if (!skipped) text += proof ? data.replace(/[\n\t]/g, ' ') : data;
+        if (!skipped) text += proof ? data.replace(/[\r\n\t\v]/g, ' ') : data;
       },
     },
     { decodeEntities: true },
@@ -189,7 +193,8 @@ function collect(html: string, keepHidden: boolean, proof = false) {
   return text.replace(/[\u00ad\u200b\u2060\ufeff]/g, '')
     .replace(/\s+/g, (space, index, source) => {
       if (proof && space.includes('\n')) return '\n';
-      if (proof && space.includes('\t') && /\p{N}/u.test(source[index - 1])) return '\t';
+      if (proof && space.includes('\t')) return '\t';
+      if (proof && space.includes('\v') && /\p{N}/u.test(source[index - 1])) return '\v';
       return ' ';
     }).trim();
 }
