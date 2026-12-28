@@ -31,6 +31,19 @@ import { schemaGuard } from '../services/agy-bridge/input';
 import { FlowValidationError, shotIds, uploadLimit, type FlowAssembly } from '../shared/flow-kit';
 
 const service = flowServices[1];
+const button = 'Book Appointment Chat on WhatsApp';
+const dentalInvitation = 'Book dental appointments on WhatsApp.';
+// Positive intake tests need actual route evidence. Never change the export.
+function withInvitation(fixture: (typeof companies)[number]) {
+  if (fixture.service !== service) return fixture;
+  return {
+    ...fixture,
+    dna: fixture.dna.map((a) => ({
+      ...a,
+      quotes: a.quotes.map((q) => (q.quote === button ? { ...q, quote: dentalInvitation } : q)),
+    })),
+  };
+}
 const context = (story_type: StoryType, facts: string[]) => ({
   company: 'Island Tours',
   facts,
@@ -151,6 +164,19 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     const type = storyType(fixture.service)!;
     const lead = seedFlowCompany(db, fixture);
     const chosen = { name: fixture.service, description: '' };
+    const original = flowContext(db, lead, chosen, type);
+    if (type === 1) {
+      const draft = buildFlowScript(
+        exampleAnswers[0].raw,
+        original,
+        providerScreen(providerPrivacy(db, lead)),
+      );
+      assert.equal(draft.review?.draftOnly, true);
+      assert.equal(draft.demo.channel, 'Message');
+      assert.match(draft.review.illustrative, /No verified invitation/);
+      assert.ok(!draft.review.evidence.some((e) => e.uses.includes('Channel')));
+      seedFlowAnswers(db, lead.project_id, lead.id, lead.website, withInvitation(fixture).dna);
+    }
     const input = flowContext(db, lead, chosen, type);
     const prompt = flowPrompt(input);
     assert.ok(schemaGuard(prompt.schema));
@@ -394,6 +420,27 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.doesNotMatch(JSON.stringify(result.demo.rows), /Dubai/);
     }
     if (type === 6) {
+      const statement = 'I’d like a viewing for listing L24.';
+      for (const question of [
+        'Which agent handles it?',
+        'Who handles this listing?',
+        'Which agent holds this listing?',
+      ]) {
+        const screen = { ...raw.screen, message: statement + ' ' + question };
+        assert.equal(variation({ screen }).review?.draftOnly, false);
+        assert.equal(
+          variation({ screen, customer: [statement, question] }).review?.draftOnly,
+          false,
+        );
+      }
+      for (const question of [
+        'What should I send?',
+        'Who handles listing L25?',
+        'Who handles this mortgage?',
+        'Which agent handles it? Can I skip it?',
+        'Can I skip it?',
+      ])
+        blocked({ screen: { ...raw.screen, message: statement + ' ' + question } });
       blocked({
         narration: [
           'This demo links the viewing to listing L25',
@@ -463,6 +510,10 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     assert.doesNotMatch(
       JSON.stringify(prompt.input),
       /https?:|source_id|Tower|Juliet|Taahirah|will confirm/i,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(checkInput(result, input).citations),
+      /https?:|source_id|\bTower\b|Juliet|Taahirah|@/i,
     );
     if (type === 1) assert.ok(input.facts.includes('Daily 11 AM–9 PM'));
     if (type === 3) {
@@ -536,14 +587,14 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
   }
 });
 
-test('intake restrictions survive evidence selection alongside a positive WhatsApp button', (t) => {
+test('intake restrictions survive evidence selection alongside an explicit WhatsApp invitation', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-restrictions-'));
   const { db } = openDatabase(dir);
   t.after(() => {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const clinic = companies.find((c) => c.service === service)!;
+  const clinic = withInvitation(companies.find((c) => c.service === service)!);
   const { raw } = exampleAnswers.find((a) => a.type === 1)!;
   const build = (...extra: string[]) => {
     const lead = seedFlowCompany(db, {
@@ -558,13 +609,10 @@ test('intake restrictions survive evidence selection alongside a positive WhatsA
     const writer = flowPrompt(input).input;
     const script = buildFlowScript(raw, input, providerScreen(providerPrivacy(db, lead)));
     const checker = checkInput(script, input);
-    assert.doesNotMatch(
-      JSON.stringify([writer, checker]),
-      /will confirm|private@|source_id|https?:/i,
-    );
+    assert.doesNotMatch(JSON.stringify(writer), /will confirm/i);
+    assert.doesNotMatch(JSON.stringify([writer, checker]), /private@|source_id|https?:/i);
     return { writer, checker, script };
   };
-  const button = 'Book Appointment Chat on WhatsApp';
   assert.equal(build().script.review?.draftOnly, false);
   for (const [quote, ...expected] of [
     [
@@ -585,8 +633,8 @@ test('intake restrictions survive evidence selection alongside a positive WhatsA
     ['We will only accept dental appointment requests by phone.'],
   ]) {
     const { writer, checker, script } = build(quote);
-    assert.ok(writer.facts.includes(button));
-    assert.ok(checker.quotes?.some((e) => e.quote === button));
+    assert.ok(writer.facts.includes(dentalInvitation));
+    assert.ok(checker.quotes?.some((e) => e.quote === dentalInvitation));
     assert.deepEqual(checker.restrictions, writer.restrictions);
     for (const text of expected) {
       assert.ok(writer.restrictions.includes(text), text);
@@ -623,7 +671,7 @@ test('each service preserves restrictions alongside the original invitation befo
   const cases: [StoryType, string, string, string][] = [
     [
       1,
-      'Book Appointment Chat on WhatsApp',
+      dentalInvitation,
       'We have stopped taking appointment requests on WhatsApp.',
       'Our reception team will help you by phone.',
     ],
@@ -671,7 +719,7 @@ test('each service preserves restrictions alongside the original invitation befo
     ],
   ];
   for (const [type, invitation, policy, adjacent] of cases) {
-    const fixture = companies.find((c) => c.service === flowServices[type])!;
+    const fixture = withInvitation(companies.find((c) => c.service === flowServices[type])!);
     const lead = seedFlowCompany(db, {
       ...fixture,
       dna: fixture.dna.map((a) =>
@@ -699,6 +747,143 @@ test('each service preserves restrictions alongside the original invitation befo
     assert.ok(!checker.quotes?.some((e) => e.quote.includes(policy)));
     assert.equal(script.review?.draftOnly, true, policy);
   }
+});
+
+test('the checker sees cancellations even when the writer cannot use their wording', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-citations-'));
+  const { db } = openDatabase(dir);
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const cases: [StoryType, string][] = [
+    [1, 'Appointment requests sent via WhatsApp will be ignored.'],
+    [1, 'WhatsApp appointment requests go unanswered.'],
+    [4, 'School tours are booked solid.'],
+    [4, 'School tour requests will be ignored.'],
+    [1, 'WhatsApp messages will land in the archive.'],
+    [1, 'Dental appointment calls will go straight to voicemail.'],
+    [4, 'Every Elementary visit slot has been booked.'],
+    [4, 'Faculty will be away for the entire term.'],
+  ];
+  assert.match(checkPrompt, /Read every citation for limits/);
+  for (const [type, quote] of cases) {
+    const original = companies.find((c) => c.service === flowServices[type])!;
+    for (const fixture of type === 1 ? [original, withInvitation(original)] : [original]) {
+      const invitation =
+        type === 4 ? 'Book a Tour' : fixture === original ? button : dentalInvitation;
+      const lead = seedFlowCompany(db, {
+        ...fixture,
+        dna: fixture.dna.map((a) =>
+          a.key === 'how_sell' ? { ...a, quotes: [...a.quotes, { quote }] } : a,
+        ),
+      });
+      const input = flowContext(db, lead, { name: fixture.service, description: '' }, type);
+      const writer = flowPrompt(input).input;
+      const raw = exampleAnswers.find((a) => a.type === type)!.raw;
+      const script = buildFlowScript(raw, input, providerScreen(providerPrivacy(db, lead)));
+      const checker = checkInput(script, input);
+      assert.ok(writer.facts.some((f) => f.includes(invitation)));
+      assert.ok(checker.quotes?.some((q) => q.quote.includes(invitation)));
+      assert.ok(!writer.facts.includes(quote));
+      assert.ok(!('checkerPages' in writer));
+      assert.ok(
+        checker.citations?.some((c) => c.quote.includes(quote)),
+        quote,
+      );
+      assert.ok(
+        checker.citations?.some((c) => c.quote.includes(invitation)),
+        invitation,
+      );
+      assert.ok(!writer.restrictions.includes(quote));
+      assert.equal(script.review?.draftOnly, invitation === button, quote);
+    }
+  }
+});
+
+test('full current pages supply screened, source-bound context beyond the writer budget or force a draft', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-pages-'));
+  const { db } = openDatabase(dir);
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const fixture = withInvitation(companies.find((c) => c.service === service)!);
+  const lead = seedFlowCompany(db, fixture);
+  const extra = db.prepare(
+    "INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at) VALUES(?,?,'website',?,?,'test',?)",
+  );
+  const page = (text: string, date = new Date().toISOString(), url = lead.website + '/updates') =>
+    extra.run(lead.project_id, lead.id, url, text, date).lastInsertRowid;
+  const excluded = 'WhatsApp was removed from the old page.';
+  page(excluded, '2000-01-01');
+  page(excluded, undefined, 'https://other.example/');
+  page('Archived menus. '.repeat(400));
+  const quotes = Array.from({ length: 13 }, (_, i) => 'Dental appointment notice ' + i + '.');
+  const exception = 'WhatsApp enquiries will be ignored. Except on Fridays.';
+  const id = page(
+    [
+      ...quotes,
+      exception,
+      'For appointments call +971 50 123 4567 or email private@example.test.',
+    ].join(' '),
+  );
+  const build = () => {
+    const input = flowContext(db, lead, { name: service, description: '' }, 1);
+    const script = buildFlowScript(
+      exampleAnswers[0].raw,
+      input,
+      providerScreen(providerPrivacy(db, lead)),
+    );
+    const writer = flowPrompt(input).input;
+    const checker = checkInput(script, input);
+    assert.doesNotMatch(
+      JSON.stringify([writer, checker]),
+      /971|private@|example\.test|https?:|source_id|old page/,
+    );
+    assert.ok(!JSON.stringify([writer, script]).includes(exception));
+    return { script, citations: checker.citations };
+  };
+  const { citations, script } = build();
+  const dated = structuredClone(script);
+  dated.demo.day = 'Thursday';
+  dated.story += ' The visit is in Dubai.';
+  const where = 'Dubai is booked solid.';
+  const when = 'Thu is fully allocated.';
+  page(where);
+  page(when);
+  const datedInput = flowContext(db, lead, { name: service, description: '' }, 1);
+  const datedChecker = checkInput(dated, datedInput);
+  assert.ok(datedChecker.citations?.some((c) => c.quote === where));
+  assert.ok(datedChecker.citations?.some((c) => c.quote === when));
+  assert.ok(!checkInput(script, datedInput).citations?.some((c) => c.quote === when));
+  assert.equal(script.review?.draftOnly, false);
+  const notice = citations?.find((c) => c.quote.includes(exception));
+  assert.ok(notice);
+  assert.notEqual(notice.page, citations?.find((c) => c.quote.includes(dentalInvitation))?.page);
+  for (const quote of quotes) assert.ok(notice.quote.includes(quote));
+  assert.match(notice.quote, /For appointments call \[redacted\] or email \[redacted\]/);
+  db.prepare(
+    "UPDATE dna_sources SET superseded_at='now' WHERE project_id=? AND lead_id=? AND id=?",
+  ).run(lead.project_id, lead.id, id);
+  assert.ok(!build().citations?.some((c) => c.quote.includes(exception)));
+  const passage =
+    'Dental appointments will go unanswered. Reception is relocating. Existing patients may still call.';
+  seedFlowAnswers(
+    db,
+    lead.project_id,
+    lead.id,
+    lead.website,
+    fixture.dna.map((a) =>
+      a.key === 'how_sell' ? { ...a, quotes: [...a.quotes, { quote: passage }] } : a,
+    ),
+  );
+  assert.ok(build().citations?.some((c) => c.quote.includes(passage)));
+  page('WhatsApp will be ignored. '.repeat(200));
+  const overflow = build();
+  assert.equal(overflow.script.review?.draftOnly, true);
+  assert.match(overflow.script.review.illustrative, /Too much/);
+  assert.equal(overflow.citations, null);
 });
 
 test('a different app task grounds a decision in the submitted choices', () => {
@@ -890,7 +1075,7 @@ test('the independent review can stop each approval regression even if the rules
     }),
   ];
   for (const fixture of companies) {
-    const lead = seedFlowCompany(db, fixture);
+    const lead = seedFlowCompany(db, withInvitation(fixture));
     const type = storyType(fixture.service)!;
     process.env.IMT_AGY_PROJECTS = String(
       db.prepare('SELECT ai_uid FROM projects WHERE id=?').pluck().get(lead.project_id),
@@ -1590,6 +1775,7 @@ test('Make kit checks a supported script once, enforces draft gates and keeps fo
   assert.deepEqual(checked.script.shots, first.shots);
   assert.equal(checked.service.name, service);
   assert.equal(checked.story_type, 1);
+  assert.ok(checked.citations?.some((c) => c.quote.includes('Book a guided tour on WhatsApp.')));
   assert.deepEqual(checked.quotes, [
     { quote: 'Book a guided tour on WhatsApp.', uses: ['Story', 'Channel'], role: 'fact' },
   ]);

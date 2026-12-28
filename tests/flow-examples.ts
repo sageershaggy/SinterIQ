@@ -114,7 +114,7 @@ export const exampleAnswers = [
     'parent workshops',
     'A parent explores parent workshops and submits a preferred time through the form.',
     ['I’d like to join a parent workshop.', 'Can I choose a time?'],
-    ['This demo shows why a morning preference', 'matters when checking the workshop schedule.'],
+    ['This demo puts morning on the request', 'so staff can check the workshop schedule.'],
     ['They’d prefer a morning parent workshop.', 'I’ll check the schedule.'],
     'Workshop enquiry',
     [
@@ -185,7 +185,7 @@ export const exampleAnswers = [
     'Lettings',
     'A sample Lettings post gives a tenant a listing reference to ask about a viewing.',
     ['I’d like to see this rental.', 'Which agent handles the listing?'],
-    ['This demo links the viewing to listing L24', 'so your team can check the agent.'],
+    ['This demo links a viewing request to L24', 'so staff can check which agent handles it.'],
     ['A viewing for listing L24.', 'I’ll check which agent handles it.'],
     'Lettings enquiry',
     [row('Request', 'Viewing'), row('Reference', 'Listing L24')],
@@ -220,10 +220,13 @@ export const exampleAnswers = [
   response(
     8,
     'waterproofing',
-    'The owner checks who is comparing milestones with the timeline on a waterproofing project.',
+    'The owner asks who can check milestones on a waterproofing project.',
     ['I’m reviewing the waterproofing plan.', 'Who’s checking the milestones?'],
     ['This demo shows how the coordinator can compare', 'milestone dates with the draft timeline.'],
-    ['I have the draft timeline.', 'I’ll check the milestone dates against it.'],
+    [
+      'The team lead is working on the draft timeline.',
+      'I’ll check the milestone dates against it.',
+    ],
     'Waterproofing plan',
     [
       row('To do', 'Milestones', 'Coordinator · This week', 'pending'),

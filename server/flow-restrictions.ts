@@ -46,7 +46,7 @@ export function partitionQuote(quote: string) {
 
 // Match meaningful words in the requested work, choices and channels, without
 // tying policies to one exact spelling, inflection or service taxonomy.
-function subjects(text: string) {
+export function subjects(text: string) {
   return (
     text
       .toLowerCase()

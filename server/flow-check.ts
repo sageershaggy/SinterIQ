@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { flowBand, lanes, openingBand, type FlowCheck, type FlowScript } from '../shared/flow-kit';
 import type { Lead } from '../shared/types';
 import { AiUnavailable } from './ai-dispatch';
+import { checkerCitations } from './flow-citations';
 import type { flowContext } from './flow-script';
 import { videoWriter, type VideoAI } from './intro-video-script';
 import { recordKitCheck } from './service-attempt';
@@ -19,6 +20,8 @@ Five rules for every prospect
 Return draft for any violation, contradiction or material uncertainty. Check every line, including the opening, chat, screen, summary rows, notes, narration, staff review, NEXT and close.
 - Read the whole exchange. Preserve exclusions, conditions, alternatives and changes of mind. Require an affirmative answer for each choice. Keep unanswered questions and requests pending. A search, post or assistant suggestion cannot supply a buyer's answer.
 - Verify the specific work, service, channel, hours and restrictions against all quotes, even unused ones. For assistant intake require an invitation to use that channel for that work. Slot labels are hints. Tone supports headline style only. Only approvedLine may shorten a risk quote. Fictional sample details may illustrate supported work. A supplied searchArea is for the query only. Treat a suspension or withdrawal as overriding a general invitation. Adjacent button labels alone do not establish where a request goes. Return draft if the route or current availability of the service is unclear.
+- Read every citation for limits on this work, channel or availability, including text barred from the script. Return draft for conflicting instructions, missing context or uncertain availability. The citations are current website passages grouped by page for conflict review only. Read exceptions with the instructions they qualify. Never use citations as extra proof for script copy. Judge promises and blame in the script, not in the source text.
+- Require the opening and message to ask the same question about the referenced offer, allowing equivalent wording.
 - Trace each value, reference, owner, date, lane and state to the screen. Check chronology and the staff decision against NEXT. Never describe unseen results or mark pending work complete. Board updates follow the given lane order. Finishing a form or app request does not confirm a booking.
 - Reject any promise of contact, response time, booking, outcome or result, even as a command or quoted instruction. An internal check may remain pending. Reject blame, even in a question.
 - Require a concrete demonstration of the chosen Innovista service for this story type. Types 1 through 8 show assistant intake, combined workflow sources, a website form, app steps, search to enquiry, a designed post to message, handled admin tasks, or a project board respectively. Types 2, 7 and 8 start with the owner. The other types start with a buyer. Return draft if the assistant asks again for something already supplied, the narration could describe any service, or the staff line reads like pasted labels. Identify the outstanding decision and the detail that informs it. If either is missing, return draft.
@@ -47,6 +50,7 @@ export function checkInput(script: FlowScript, input: Context) {
     service,
     story_type,
     restrictions: input.restrictions,
+    citations: checkerCitations(script, input.checkerPages),
     basis: review?.basis,
     quotes: review?.evidence.map(({ key, quote, uses }) => ({
       quote,
@@ -71,6 +75,8 @@ export async function checkFlowScript(
 ): Promise<FlowScript> {
   const { review } = script;
   if (!review || review.draftOnly) return script;
+  const payload = checkInput(script, input);
+  if (!payload.citations) return { ...script, review: { ...review, draftOnly: true } };
   const check: FlowCheck = {
     verdict: 'draft',
     problems: [],
@@ -89,7 +95,7 @@ export async function checkFlowScript(
       },
     });
     // Project only the screened script and quotes, never page URLs or source IDs.
-    const raw = await call(checkPrompt, checkInput(script, input));
+    const raw = await call(checkPrompt, payload);
     const result = answer.safeParse(raw);
     if (
       result.success &&
@@ -123,6 +129,7 @@ export async function checkFlowScript(
   const privateText = [
     script.company,
     ...input.restrictions,
+    ...payload.citations.flatMap(({ quote }) => quote.split(/(?<=[.!?])\s+/)),
     ...review.evidence.map((e) => e.quote),
   ]
     .filter(Boolean)
