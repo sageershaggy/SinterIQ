@@ -118,7 +118,16 @@ export function screenDetails(
   });
   // Testimonials can name both staff and the reviewer without any contact link.
   const reviewers: string[] = [];
-  const reviewed = numbers.replace(
+  // Review widgets also use a comment, avatar initial, byline and date in
+  // four adjacent blocks. The comment itself can identify several people.
+  const withoutReviews = numbers.replace(
+    /(?:^|(?<=[\n\t]))[^\n\t]+[\n\t]\p{L}[\n\t]([^\n\t]{2,80})[\n\t](?:\d{1,2}|\[phone\]) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\p{L}* (?:\d{4}|\[phone\])\b/giu,
+    (_, author: string) => {
+      reviewers.push(author.trim());
+      return '[name]';
+    },
+  );
+  const reviewed = withoutReviews.replace(
     /(?:[“"])([^”"]{1,1600})[”"]\s*([\p{L}\p{M} .’'-]{2,80})\s*·\s*(?=(?:excerpt from a )?(?:google )?review\b)/giu,
     (_, comment: string, author: string) => {
       reviewers.push(author.trim());
@@ -469,26 +478,47 @@ function* units(sentence: string) {
   if (end > start) yield { text: sentence.slice(start), separator };
 }
 
+// Preserve every sentence and each pair of neighbours at least once. When
+// sites repeat whole sections, split at the omitted interior so unrelated
+// sentences never become neighbours in a review passage.
+function distinctPassages(pages: string[][]) {
+  const seen = new Set<string>();
+  return pages.flatMap((sentences, index) => {
+    const pairs = sentences.slice(1).map((s, i) => JSON.stringify([sentences[i], s]));
+    const parts: { page: number; sentences: string[] }[] = [];
+    let start = 0;
+    for (const [i, pair] of pairs.entries()) {
+      if (!seen.has(pair)) continue;
+      if (start < i) parts.push({ page: index + 1, sentences: sentences.slice(start, i + 1) });
+      start = i + 1;
+    }
+    if (!pairs.length || start < pairs.length)
+      parts.push({ page: index + 1, sentences: sentences.slice(start) });
+    for (const pair of pairs) seen.add(pair);
+    return parts;
+  });
+}
+
 export function siteBatches(script: FlowScript, pages: string[][]) {
   const invitation = siteInvitation(script);
   const priority = new Set(topics([invitation.task, invitation.channel].join(' ')));
   const terms = new Set(topics(strings(invitation).join(' ')));
-  const ranked = pages.map((sentences, index) => {
+  const ranked = distinctPassages(pages).map(({ page, sentences }) => {
     const words = new Set(topics(sentences.join(' ')));
     const score = [...terms].reduce(
       (score, term) => score + (words.has(term) ? (priority.has(term) ? 4 : 1) : 0),
       0,
     );
-    return { page: index + 1, sentences, score };
+    return { page, sentences, score };
   });
   ranked.sort((a, b) => b.score - a.score);
   const batches: Passage[][] = [];
   let batch: Passage[] = [];
   let bytes = 2;
   let previous: Passage | undefined;
-  function append({ page, text }: Passage, separator = ' ') {
+  function append({ page, text }: Passage, separator = ' ', newPassage = false) {
     const last = batch.at(-1);
-    if (last?.page === page) {
+    if (!newPassage && last?.page === page) {
       last.text += separator + text;
       bytes += Buffer.byteLength(JSON.stringify(text)) - 2 + separator.length;
     } else {
@@ -498,6 +528,7 @@ export function siteBatches(script: FlowScript, pages: string[][]) {
     }
   }
   for (const { page, sentences } of ranked) {
+    let newPassage = true;
     for (const sentence of sentences) {
       for (const { text, separator } of units(sentence)) {
         if (!text) continue;
@@ -509,7 +540,8 @@ export function siteBatches(script: FlowScript, pages: string[][]) {
           bytes = 2;
           if (previous) append(previous);
         }
-        append(current, separator);
+        append(current, separator, newPassage);
+        newPassage = false;
         previous = current;
       }
     }

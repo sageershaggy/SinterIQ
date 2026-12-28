@@ -10,8 +10,10 @@ const location =
 // line, not a city in running prose or a city followed by its country.
 const locality =
   /^(?:(?:Al|El)[- ][\p{L}\p{M} -]+, +(?!UAE|Saudi Arabia|United Arab Emirates)\p{Lu}[\p{L}\p{M} -]+|(?:\p{Lu}[\p{L}\p{M}'’-]+ ){0,4}\p{Lu}[\p{L}\p{M}'’-]+, +(?:Dubai|Sharjah|Abu Dhabi|Jeddah|Riyadh|Dammam|Doha|Manama|Muscat)|[\p{Script=Arabic} ]+، *(?:دبي|جدة|الرياض|أبو ظبي))(?:[,،]|$)/u;
+const landmark =
+  /\b(?:landmark *:|opp\.? +|opposite +|next to +|industrial area +\d+\b|(?:we are|located|based) in [\p{L}’' -]{2,60}, *(?:Dubai|Sharjah|Abu Dhabi|Jeddah|Riyadh|Dammam|Doha|Manama|Muscat)\b)/iu;
 const separator =
-  /$|[\n\t\v;!?。！？|·]|(?<!\b(?:rd|st|ave|blvd|dr|ln|hwy|no|p|o|str))\.(?= |$)| (?=(?:opening hours|hours|open|closes?|daily|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b)/giu;
+  /$|[\n\t\v;!?。！？|·]|(?<!\b(?:opp|rd|st|ave|blvd|dr|ln|hwy|no|p|o|str))\.(?= |$)| (?=(?:opening hours|hours|open|closes?|daily|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b)/giu;
 
 export function* streetAddresses(text: string) {
   let start = 0;
@@ -26,6 +28,7 @@ export function* streetAddresses(text: string) {
         street.test(line) ||
         named.test(line) ||
         location.test(line) ||
+        landmark.test(line) ||
         locality.test(line))
     ) {
       // A break can separate a house number or name from its street type.

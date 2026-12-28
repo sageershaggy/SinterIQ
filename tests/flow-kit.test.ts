@@ -699,9 +699,13 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       },
     ],
   });
-  assert.equal(
-    flowContext(db, restricted, { name: service, description: '' }, 1).missingRestriction,
-    true,
+  assert.ok(
+    flowContext(
+      db,
+      restricted,
+      { name: service, description: '' },
+      1,
+    ).hiddenLimits.policies.includes('whatsapp'),
   );
   for (const type of [7, 8] as const) {
     const input = flowContext(db, late, { name: flowServices[type], description: '' }, type);
@@ -762,7 +766,7 @@ test('intake restrictions survive evidence selection alongside an explicit Whats
     assert.equal(script.review?.draftOnly, true, quote);
     assert.equal(script.demo.channel, 'Message');
   }
-  assert.equal(build('Email is for billing enquiries.').script.review?.draftOnly, true);
+  assert.equal(build('Email is for billing enquiries.').script.review?.draftOnly, false);
   const unrelated = 'Billing is limited to our office.';
   const allowed = build(unrelated);
   assert.equal(allowed.script.review?.draftOnly, false);
@@ -775,7 +779,9 @@ test('intake restrictions survive evidence selection alongside an explicit Whats
   assert.deepEqual(many.writer.restrictions, policies);
   assert.deepEqual(many.checker.restrictions, policies);
   const long = build('Billing is limited to ' + 'regional offices '.repeat(260));
-  assert.equal(long.script.review?.draftOnly, true);
+  assert.equal(long.script.review?.draftOnly, false);
+  const relevant = build('Dental appointments are limited to ' + 'regional offices '.repeat(260));
+  assert.equal(relevant.script.review?.draftOnly, true);
   assert.deepEqual(long.writer.restrictions, []);
   const policy = 'We will only accept dental appointment requests by phone.';
   assert.deepEqual(build(policy).writer.restrictions, []);
@@ -975,9 +981,242 @@ function noticeReview(t: TestContext) {
   };
 }
 
+test('original exports give seven tailored kits and one draft through the mocked workflow', async (t) => {
+  const { db, secrets, allow } = reviewHarness(t);
+  for (const fixture of companies) {
+    const type = storyType(fixture.service)!;
+    const lead = seedFlowCompany(db, fixture);
+    allow(lead.project_id);
+    const input = flowContext(db, lead, { name: fixture.service, description: '' }, type);
+    const raw = exampleAnswers.find((a) => a.type === type)!.raw;
+    const script = await writeFlow(
+      {
+        db,
+        secrets,
+        generate: async (_, system, payload, options) => {
+          assert.doesNotMatch(
+            JSON.stringify(payload),
+            /Juliet|Anderson|Taahirah|Kariithi|Green Tower|Festival Plaza|First Floor|@|\+971/,
+          );
+          if (options.op === 'video_kit') return raw;
+          if (system === checkPrompt) return { verdict: 'pass', problems: [] };
+          assert.equal(system, sitePrompt);
+          return clearSite(payload as SitePayload);
+        },
+      },
+      lead,
+      'Reviewer',
+      input,
+      () => {},
+    );
+    assert.equal(script.review?.draftOnly, type === 1, lead.name);
+    if (type !== 1) assert.equal(script.review?.check?.verdict, 'pass', lead.name);
+  }
+});
+
+test('a hidden name drops just that citation and cannot veto another page’s evidence', async (t) => {
+  const run = noticeReview(t);
+  const name = 'Maya Elementary';
+  const html = '<h3>' + name + '</h3><p>Sales Manager</p><p>Direct: 04 123 4567</p>';
+  const { input, calls, review, payloads } = await run(
+    evidenceText(html),
+    clearSite,
+    4,
+    name,
+    (db, lead) => {
+      // Force the name citation to resolve to the actual staff card. Another
+      // page has the school level, and the same answer cites the tour.
+      db.prepare("UPDATE dna_sources SET text='' WHERE project_id=? AND lead_id=? AND text=?").run(
+        lead.project_id,
+        lead.id,
+        name,
+      );
+    },
+    '',
+    html,
+  );
+  assert.deepEqual(calls, ['writer', 'script', 'site']);
+  assert.equal(review.draftOnly, false);
+  assert.ok(input.facts.includes('Elementary'));
+  assert.ok(input.facts.some((f) => f.includes('Book a Tour')));
+  for (const payload of payloads) assert.doesNotMatch(JSON.stringify(payload), /Maya|4567/);
+});
+
+test('a masked cutoff only holds the request it governs', async (t) => {
+  const run = noticeReview(t);
+  for (const task of ['Payroll', 'Tour']) {
+    const notice = task + ' requests close at 1700. Call 600 54 2222.';
+    const { calls, payloads, review } = await run(notice);
+    assert.equal(review.draftOnly, task === 'Tour', task);
+    assert.deepEqual(calls, task === 'Tour' ? ['writer'] : ['writer', 'script', 'site']);
+    for (const payload of payloads) assert.doesNotMatch(JSON.stringify(payload), /1700|2222/);
+  }
+});
+
+test('Fable keeps a tailored tour with navigation, widgets, hours and contact footers', async (t) => {
+  const run = noticeReview(t);
+  const fixture = reviewFixture(companies.find((c) => c.service === flowServices[4])!);
+  const copy = fixture.dna.flatMap((a) => a.quotes.map((q) => '<p>' + q.quote + '</p>')).join('');
+  const hours =
+    '<p>Tel: +971 4 123 4567</p><h3>Opening Hours</h3><p>Sunday - Thursday: 9:00 AM - 6:00 PM</p>';
+  const email = 'info@example.test';
+  const furniture = [
+    hours,
+    '<p>Call 600 54 2222 for bookings.</p>',
+    '<p>Unified number: 9200 12345</p>',
+    '<ul><li>North branch: +971 4 123 4567</li><li>South branch: 04 555 8899</li></ul>',
+    '<p>For enquiries: ' + email + ' | 971 4 123 4567</p>',
+    '<button>Contact us</button>',
+    '<button>Send us a message</button>',
+    '<a href="https://wa.me/97141234567">Chat on WhatsApp</a>',
+    '<footer>Tel: +971 4 123 4567<br>Email: ' + email + '<br>© 2026 Dar Jana</footer>',
+    '<button>Contact us</button><footer><p>Opp. Lamcy Plaza, Oud Metha, Dubai</p>' +
+      hours +
+      '<p>' +
+      email +
+      '</p></footer>',
+  ];
+  for (const footer of furniture) {
+    for (const samePage of [true, false]) {
+      const html = (samePage ? '<nav>Home Contact</nav>' + copy : '') + footer;
+      const { calls, input, script, payloads } = await run(
+        evidenceText(html),
+        clearSite,
+        4,
+        '',
+        (db, lead) => {
+          if (samePage)
+            db.prepare("UPDATE dna_sources SET text='' WHERE project_id=? AND lead_id=?").run(
+              lead.project_id,
+              lead.id,
+            );
+        },
+        '',
+        html,
+      );
+      assert.deepEqual(calls, ['writer', 'script', 'site'], footer);
+      assert.equal(script.review?.draftOnly, false, footer);
+      assert.equal(script.demo.title, 'Tour request');
+      assert.ok(input.facts.some((f) => f.includes('Book a Tour')));
+      for (const payload of payloads)
+        assert.doesNotMatch(
+          JSON.stringify(payload),
+          /4567|8899|2222|9200|12345|@|wa\.me|Lamcy|Metha/i,
+        );
+      if (footer.includes(hours)) assert.match(JSON.stringify(payloads[2]), /9:00 AM.*6:00 PM/);
+    }
+  }
+});
+
+test('Fable reconstructed layouts stay private with and without archived HTML', async (t) => {
+  const run = noticeReview(t);
+  const phone = '+971 4 123 4567';
+  const mail = 'help@example.test';
+  const layouts = [
+    ...[
+      'Tel: ',
+      'Mobile ',
+      'Phone ',
+      'WhatsApp ',
+      'Call us on ',
+      'Fax: ',
+      'Direct line: ',
+      'T: ',
+      'Hotline: ',
+      'Bookings: ',
+      'Reception ',
+      '',
+    ].map((s) => '<p>' + s + phone + '</p>'),
+    ...[
+      '04 123 4567',
+      '971 4 123 4567',
+      '0501234567',
+      '٠٥٠١٢٣٤٥٦٧',
+      '+٩٧١ ٤ ١٢٣ ٤٥٦٧',
+      '800 4567',
+      '800-123-4567',
+      '600 54 2222',
+      '9200 12345',
+      '+44 20 7123 4567',
+      '020 7123 4567',
+      '+1 (212) 555-8899',
+      '(212) 555-8899',
+      '212.555.8899',
+      '+971-4-123-4567',
+      '00971 4 123 4567',
+    ].map((s) => '<footer>' + s + '</footer>'),
+    '<table><tr><td>Phone</td><td>' + phone + '</td></tr></table>',
+    '<table><tr><td>' + mail + '</td><td>' + phone + '</td></tr></table>',
+    '<footer>' + phone + '<br>' + mail + '</footer>',
+    '<div>' + mail + ' | ' + phone + '</div>',
+    '<p>For enquiries: ' + mail + ' | 971 4 123 4567</p>',
+    '<a href="tel:+97141234567">' + phone + '</a>',
+    '<a href="tel:+97141234567">Call now</a>',
+    '<a href="mailto:' + mail + '">' + mail + '</a>',
+    '<a href="mailto:' + mail + '"><svg></svg></a>',
+    '<a href="https://wa.me/97141234567">WhatsApp us</a>',
+    '<a href="https://wa.me/97141234567"><i></i></a>',
+    '<a href="tel:+97141234567"><img alt="Call"></a>',
+    '<p>Call ' + phone + ' ext. 389</p>',
+    '<p>Call ' + phone + ' x389</p>',
+    '<p>Tel: 04&nbsp;123&nbsp;4567</p>',
+    '<p>Mobile: 050<span>123</span>4567</p>',
+    '<p>Write to help&#64;example.test</p>',
+    '<h3>Maya Ford</h3><p>Sales Manager</p><p>Direct: ' +
+      phone +
+      '</p><a href="mailto:' +
+      mail +
+      '">Email</a>',
+    '<ul><li>Dubai: 04 123 4567</li><li>Sharjah: 06 555 8899</li></ul>',
+    '<p>Unified number: 9200 12345</p>',
+    ...[
+      'Grades 1 to 12',
+      'ISO 9001:2015',
+      '500+ clients since 2005',
+      '2,500 students across 3 campuses',
+      '© 2026',
+      'Established in 2013',
+    ].flatMap((s) => ['<p>' + s + ' | ' + phone + '</p>', '<p>' + phone + '</p><p>' + s + '</p>']),
+    ...['600 54 2222', '800 4567', '9200 12345'].flatMap((s) => [
+      '<ul><li>' + s + '</li></ul>',
+      '<div><i class="phone"></i>' + s + '</div>',
+    ]),
+  ];
+  assert.equal(layouts.length, 66);
+  for (const html of layouts) {
+    for (const archive of [undefined, html]) {
+      const { calls, payloads } = await run(
+        evidenceText(html),
+        clearSite,
+        4,
+        '',
+        undefined,
+        '',
+        archive,
+      );
+      assert.deepEqual(calls, ['writer', 'script', 'site'], html);
+      for (const payload of payloads)
+        assert.doesNotMatch(
+          JSON.stringify(payload),
+          /4567|8899|2222|9200|12345|971|7123|389|[٠-٩]|@|example\.test|wa\.me|mailto:|tel:\+|Maya|Ford/i,
+          html,
+        );
+    }
+  }
+});
+
 test('Fable screens street and district addresses in the writer and both reviews', async (t) => {
   const run = noticeReview(t);
   const addresses = [
+    'Opp. Lamcy Plaza, Oud Metha, Dubai',
+    'Landmark: opposite Midmac Roundabout',
+    'We are in Business Bay, Dubai.',
+    'Hessa Street, Al Barsha South, Dubai',
+    'Umm Suqeim Rd',
+    'Tahlia St., Jeddah 23432',
+    'Madinah Road, Exit 14',
+    'Khalifa St and Electra St',
+    'Hamdan Bin Mohammed St',
     'Prince Sultan Road, Jeddah',
     'Prince Sultan\tRoad, Jeddah',
     'Head office:\nPalm Gardens, Dubai',
@@ -1010,7 +1249,7 @@ test('Fable screens street and district addresses in the writer and both reviews
     'улица Ленина 52, Москва',
   ];
   const forbidden =
-    /Sultan|Corniche|Wasl|Jumeirah|Abdulaziz|Shati|221|Baker|304|Manara|Zayed|Attar|NBD|Palm Gardens|Cedar|الأمير|गांधी|建国|銀座|Rivoli|Haupt|Mayor|Roma|Flores|Ленина/iu;
+    /Lamcy|Metha|Midmac|Business Bay|Hessa|Barsha|Suqeim|Tahlia|23432|Madinah Road|Khalifa|Electra|Hamdan|Sultan|Corniche|Wasl|Jumeirah|Abdulaziz|Shati|221|Baker|304|Manara|Zayed|Attar|NBD|Palm Gardens|Cedar|الأمير|गांधी|建国|銀座|Rivoli|Haupt|Mayor|Roma|Flores|Ленина/iu;
   for (const address of addresses) {
     const { calls, payloads, review, input } = await run(address, clearSite, 4, address);
     assert.deepEqual(calls, ['writer', 'script', 'site'], address);
@@ -1132,17 +1371,15 @@ test('the writer and both reviewers retain phone instructions without their numb
   ].join(' ');
   const hours = 'Hours 08:30–17:00. WhatsApp 24/7.';
   const keep = 'founded in 2024. Hours 08:30–17:00. WhatsApp 24/7. Date 28/12/2026.';
-  // The original layout now has two independent reasons to stay local.
-  // The mask includes "82", and the previous clause contains a numeric date.
+  // Neither a short phone group nor a date is a submission cutoff.
   const held = await run(
     routing + ' ' + keep + ' Directory 651.2079.',
     clearSite,
     4,
     routing + ' ' + keep,
   );
-  assert.equal(held.input.hiddenTime, true);
-  assert.equal(held.review.draftOnly, true);
-  assert.deepEqual(held.calls, ['writer']);
+  assert.equal(held.review.draftOnly, false);
+  assert.deepEqual(held.calls, ['writer', 'script', 'site']);
   assert.doesNotMatch(JSON.stringify(held.payloads), /800|865|666|777|82-765|651\.2079/);
   const clearRouting = routing.replace('82-765', '882-765');
   const { review, payloads, site } = await run(
@@ -1188,7 +1425,7 @@ test('unlabelled numbers are screened before splitting DNA, descriptions and web
     'Hours (9-5 pm). Licence 05965. Date 28/12/2026. Open 08:00–17:00. Cost £12345 and 12.345%.';
   const original = routing + ' Licence No. 05965. ' + keep;
   const mixed = await run(original, clearSite, 4, original);
-  assert.equal(mixed.review.draftOnly, true);
+  assert.equal(mixed.review.draftOnly, false);
   assert.match(mixed.input.checkerPages.flat().join(' '), /\[name\] No\. \[phone\]\./);
   const message = routing + ' Hours (9-5 pm). Open 08:00–17:00.';
   const screened = expected + ' Hours (9-5 pm). Open 08:00–17:00.';
@@ -1254,7 +1491,7 @@ async function assertMaskedRequests(
     },
   );
   const held = Boolean(hold);
-  assert.equal(input.hiddenTime, hold === true, notice);
+  assert.equal(input.hiddenTime || !!input.hiddenLimits.times.length, hold === true, notice);
   assert.equal(review.draftOnly, held, notice);
   assert.deepEqual(calls, held ? ['writer'] : ['writer', 'script', 'site'], notice);
   if (hold === true) assert.match(review.illustrative, /website text could hide a time limit/);
@@ -1278,14 +1515,12 @@ async function assertMaskedRequests(
   return { writer, checker, websites };
 }
 
-// Capture all three requests whenever possible. On a local hold, inspect
-// the writer request and build both unsent review payloads in memory.
+// Detached contact excerpts are discarded locally. Check all three actual requests.
 async function checkNumberRequests(
   run: ReturnType<typeof noticeReview>,
   page: string,
   excerpt: string,
   saved: string,
-  hold: boolean | 'context',
   forbidden: RegExp,
   mask: (s: string) => string,
   maskedInstruction: string | null = mask(excerpt),
@@ -1311,18 +1546,11 @@ async function checkNumberRequests(
         },
         '',
       );
-      const held = hold === true || (hold === 'context' && !!quote);
-      assert.deepEqual(calls, held ? ['writer'] : ['writer', 'script', 'site'], page);
-      assert.equal(input.hiddenTime, hold === true, page);
-      if (hold === 'context') assert.equal(input.missingRestriction, !!quote, page);
-      assert.equal(script.review?.draftOnly, held, page);
+      assert.deepEqual(calls, ['writer', 'script', 'site'], page);
+      assert.equal(script.review?.draftOnly, false, page);
       const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
-      const checker = held
-        ? checkInput(script, input)
-        : (payloads[1] as ReturnType<typeof checkInput>);
-      const websites = held
-        ? siteBatches(script, input.checkerPages).batches
-        : site.map((s) => s.passages);
+      const checker = payloads[1] as ReturnType<typeof checkInput>;
+      const websites = site.map((s) => s.passages);
       for (const value of strings([payloads, checker, websites]))
         assert.doesNotMatch(value, forbidden);
       assert.ok(writer.facts.length && checker.quotes?.length);
@@ -1383,16 +1611,7 @@ test('round 31 screens phone and email cards in the writer and both reviews, inc
     const page = evidenceText(html);
     const saved = html.includes('889') ? '889' : '5559999';
     for (const excerpt of [page.replace(/\s+/g, ' '), 'Jane Mercer']) {
-      await checkNumberRequests(
-        run,
-        page,
-        excerpt,
-        saved,
-        excerpt === 'Jane Mercer' ? 'context' : false,
-        forbidden,
-        () => expected,
-        null,
-      );
+      await checkNumberRequests(run, page, excerpt, saved, forbidden, () => expected, null);
     }
   }
 });
@@ -1439,16 +1658,7 @@ test('round 32 screens whole contact runs in each request with no quote, full pa
     const excerpts = [full, name, name.split(' ').at(-1)!];
     if (full.startsWith('Maya Ford Sales')) excerpts.push('Maya Ford Sales Manager');
     for (const excerpt of excerpts) {
-      await checkNumberRequests(
-        run,
-        page,
-        excerpt,
-        number,
-        excerpt === full ? false : 'context',
-        forbidden,
-        () => expected,
-        null,
-      );
+      await checkNumberRequests(run, page, excerpt, number, forbidden, () => expected, null);
     }
   }
 });
@@ -1495,7 +1705,7 @@ test('round 33 screens icon links, message links and lowercase staff in each out
           '',
         );
         const { calls, payloads, input, script } = result;
-        assert.deepEqual(calls, quote === name ? ['writer'] : ['writer', 'script', 'site'], html);
+        assert.deepEqual(calls, ['writer', 'script', 'site'], html);
         for (const [index, request] of payloads.entries())
           assert.doesNotMatch(JSON.stringify(request), forbidden, calls[index] + ' ' + html);
         assert.match(input.checkerPages.flat().join(' '), /\[name\]/);
@@ -1594,7 +1804,7 @@ test('round 32 rejects detached card words even when a source substring would ve
       },
       'Please ask Ford',
     );
-    assert.deepEqual(calls, quote ? ['writer'] : ['writer', 'script', 'site']);
+    assert.deepEqual(calls, ['writer', 'script', 'site']);
     assert.equal(input.service.description, '');
     assert.match(input.checkerPages.flat().join(' '), /Fordham campus/);
     for (const field of strings([payloads, checkInput(script, input), input.checkerPages]))
@@ -1745,7 +1955,6 @@ test('round 30 screens department extensions in lists, breaks, paragraphs and ex
       evidenceText(html),
       excerpt,
       saved,
-      true,
       /5559999|5558888|\bx[123]\b/i,
       (s) =>
         s
@@ -1770,7 +1979,6 @@ test('round 30 screens directory names beside extensions and phone masks, even i
       staff,
       excerpt,
       '5559999',
-      true,
       forbidden,
       () => 'Main: [phone] [name] - Lumberyard Manager - [phone] [name] - President - [phone]',
       null,
@@ -1792,7 +2000,6 @@ test('round 30 screens directory names beside extensions and phone masks, even i
         page,
         excerpt,
         page.includes('5559999') ? '5559999' : '889',
-        excerpt === page ? false : 'context',
         forbidden,
         () => expected,
         null,
@@ -1883,7 +2090,6 @@ test('round 23 screens Vodafone bullets and Airtel codes before the writer and b
       page,
       excerpt,
       saved,
-      page !== airtel,
       /191|0333|304|0044|7836|123|121|198|[*#]\d|\d#/,
       (s) =>
         s
@@ -1918,7 +2124,6 @@ test('round 24 screens mobiles beside headings and the Jio IVR instruction in ev
       page,
       excerpt ?? page,
       digits,
-      html.includes('Mon'),
       new RegExp(digits),
       (s) => s.replace(digits, '[phone]').replace(/\s+/g, ' '),
       undefined,
@@ -1949,7 +2154,6 @@ test('round 29 screens staff lists and detached extensions in all three requests
       evidenceText(html),
       excerpt,
       saved,
-      !excerpt.includes('889'),
       /5559999|5558888|101|102|889|Jane|Mercer|Simon|Ellis/i,
       (s) =>
         s
@@ -1983,7 +2187,6 @@ test('round 29 screens emergency headings, paragraphs and reversed rows in every
       evidenceText(html),
       excerpt,
       saved,
-      saved !== '998',
       /\b(?:15|17|18|998)\b *(?::? *(?:SAMU|POLICE|Pompiers|Ambulance))|Police [- (]*17/i,
       (s) =>
         s
@@ -2005,7 +2208,6 @@ test('round 29 rejects a vanity-only excerpt when the linked digits are on the n
     page,
     heading,
     '137425',
-    true,
     /SICK|\b13\b|137425|74 25/i,
     () => 'After Hours: [phone] [phone]',
     null,
@@ -2107,7 +2309,6 @@ test('round 28 screens linked vanity numbers on the page and in quoted instructi
       page,
       page,
       saved,
-      true,
       /SICK|HEALTH|\b13\b|137425|13432584/i,
       () => expected,
     );
@@ -2127,7 +2328,6 @@ test('round 28 screens comma extensions with the main or combined number saved',
       page,
       page,
       saved,
-      true,
       /555 77|x1[12]|,\s*1[12]\b/i,
       () => 'Technical specialist [phone]',
     );
@@ -2148,7 +2348,6 @@ test('round 28 screens short directory entries across all request paths', async 
       evidenceText(html),
       rows[0],
       '17',
-      true,
       /(?:Police|Pompiers|SAMU)\s*:\s*1[578]/i,
       mask,
     );
@@ -2163,7 +2362,6 @@ test('round 28 dispatches all three screened requests when the numbers cannot hi
     linked,
     linked,
     '7774357',
-    false,
     /777|4357|HELP\b/,
     () => 'Assistance [phone]',
   );
@@ -2173,11 +2371,10 @@ test('round 28 dispatches all three screened requests when the numbers cannot hi
     extension,
     extension,
     '5559999',
-    false,
     /5559999|889|extn/,
     () => 'Technical specialist [phone]',
   );
-  await checkNumberRequests(run, 'Ambulance 998', 'Ambulance 998', '998', false, /998/, (s) =>
+  await checkNumberRequests(run, 'Ambulance 998', 'Ambulance 998', '998', /998/, (s) =>
     s.replace('998', '[phone]'),
   );
 });
@@ -2268,7 +2465,6 @@ test('round 27 screens department rows in the page, writer and both reviews', as
       evidenceText(html),
       excerpt,
       '0',
-      true,
       /\b(?:Reception|Housekeeping)\s+0\b/i,
       (s) => s.replace(/\b0\b/g, '[phone]').replace(/\s+/g, ' ').replace('a week', '[name]'),
     );
@@ -2286,7 +2482,6 @@ test('round 27 screens both forms of letter numbers before the writer and review
       evidenceText('<p>' + excerpt + '</p>'),
       excerpt,
       digits.replaceAll(' ', ''),
-      true,
       /SICK|HEALTH|\b13\b|74 25|43 25 84/i,
       () => expected,
     );
@@ -2300,7 +2495,6 @@ test('round 27 keeps the page mask when a quote omits the dialling context', asy
     evidenceText('<h2>Extensions</h2><ul><li>Flowers 8</li><li>Pool 9</li></ul>'),
     'Flowers 8 Pool 9',
     '9',
-    true,
     /Pool 9|Flowers 8/,
     (s) => s.replace(/[89]/g, '[phone]').replace(/\s+/g, ' '),
     'Flowers [phone] Pool [phone]',
@@ -2310,7 +2504,6 @@ test('round 27 keeps the page mask when a quote omits the dialling context', asy
     'After Hours: 13SICK (13 74 25)',
     'After Hours: 13SICK',
     '137425',
-    true,
     /SICK|74 25/,
     (s) => s.replace(/13SICK.*/, '[phone]'),
     null,
@@ -2323,7 +2516,7 @@ test('round 27 screens listings in all three dispatched requests', async (t) => 
     ['Front desk 555 Assistance', '555', '555'],
     ['Call anytime 13 HEALTH', '13 HEALTH', '13432584'],
   ]) {
-    await checkNumberRequests(run, excerpt, excerpt, phone, false, /555|HEALTH|\b13\b/, (s) =>
+    await checkNumberRequests(run, excerpt, excerpt, phone, /555|HEALTH|\b13\b/, (s) =>
       s.replace(label, '[phone]').replace('anytime', '[name]'),
     );
   }
@@ -2409,7 +2602,6 @@ test('round 26 screens reception extensions on the page and in quoted instructio
       evidenceText('<p>' + excerpt + '</p>'),
       excerpt,
       digit,
-      true,
       /Reception (?:on|at) [09]/i,
       (s) => s.replace(digit, '[phone]'),
       // The name guard excludes the entire "contact Reception ..." route.
@@ -2429,7 +2621,6 @@ test('round 26 screens vanity listings before the writer and both reviews', asyn
     listing,
     'Maxi Taxi 13 MAXI 13 6294',
     '136294',
-    true,
     /\bMAXI\b|\b13\b|6294/,
     (s) => s.replace(/\s+/g, ' ').replace('13 MAXI 13 6294', '[phone]'),
   );
@@ -2445,7 +2636,6 @@ test('round 26 screens vanity listings before the writer and both reviews', asyn
       evidenceText('<p>' + excerpt + '</p>'),
       excerpt,
       phone,
-      false,
       /MAXI\b|Flowers|BMW|269|1300|1800|800|\b13\b/i,
       (s) => s.replace(label, '[phone]'),
     );
@@ -2537,7 +2727,6 @@ test('round 25 screens grouped numbers and short instructions on pages and in qu
       evidenceText(html),
       excerpt,
       number.replace(' ', ''),
-      true,
       forbidden,
       (s) =>
         s
@@ -3014,7 +3203,7 @@ test('round 20 masks the entire numeric tel link while it still has a target', a
   );
   assert.equal(evidenceText('<a hidden href="tel:42">Desk 42</a>Public'), 'Public');
   const limited = evidenceText('<a href="tel:42">Call 42 before 17:30</a>');
-  await assertMaskedRequests(run, limited, '[phone]', 'restriction', '', '');
+  await assertMaskedRequests(run, limited, '[phone]', false, '', '');
 });
 
 test('round 20 covers labelled short codes and complete international phones', async (t) => {
@@ -3125,7 +3314,14 @@ test('rounds 10–15 screen each reported phone in every model request', async (
         ? '800555'
         : '08001234';
     for (const phone of ['', saved])
-      await assertMaskedRequests(run, sentence, masked, saved !== '0501234567', phone, sentence);
+      await assertMaskedRequests(
+        run,
+        sentence,
+        masked,
+        sentence.includes('before noon'),
+        phone,
+        sentence,
+      );
   }
 });
 
@@ -3134,7 +3330,7 @@ test('round 16 screens complete numbers on the page alone and in DNA and service
   for (const [notice, expected, digits, held] of [
     ['For visits, call (800) - 5555.', 'For visits, call [phone].', '8005555', false],
     ['Reception: 050<!--gap-->123<!--gap-->4567.', 'Reception: [phone].', '0501234567', false],
-    ['800<!-- -->555', '[phone]', '800555', true],
+    ['800<!-- -->555', '[phone]', '800555', false],
     [
       'Reception: 050<!--\n<b>gap</b>-->123<span title=">">4567</span>.',
       'Reception: [phone] .',
@@ -3146,9 +3342,9 @@ test('round 16 screens complete numbers on the page alone and in DNA and service
       'Phone the admissions department on 82-345.',
       'Phone the admissions department on [phone].',
       '82345',
-      true,
+      false,
     ],
-    ['Directory 54321 or 789•654.', 'Directory [phone] or [phone].', '54321', true],
+    ['Directory 54321 or 789•654.', 'Directory [phone] or [phone].', '54321', false],
   ] as const) {
     for (const phone of ['', digits])
       for (const quote of ['', notice])
@@ -3276,11 +3472,11 @@ test('round 19 checks the preceding clause or line and ignores visible clocks', 
   for (const separator of ['. ', '; ', '\n', ' ']) {
     for (const clock of [...ambiguous, '17:30', '5 PM', '9:30 am']) {
       const notice = 'Campus ' + clock + separator + 'Reception: 0501234567.';
-      // Bare labelled numbers and grouped digits both hold the kit locally.
+      // The campus number is unrelated to the tour submission time.
       const expected = notice
         .replace('\n', ' ')
         .replace(/17[ .]30|0501234567|(?<=Campus )(?:17|7)(?![:∶])/g, '[phone]');
-      await assertMaskedRequests(run, notice, expected, ambiguous.includes(clock), '', notice);
+      await assertMaskedRequests(run, notice, expected, false, '', notice);
     }
   }
   for (const number of ['+971 4 555 5555', '+966 50 123 4567', '0501234567']) {
@@ -3395,13 +3591,13 @@ test('digit folding preserves source offsets and matches saved digits before exc
   assert.equal(providerScreen()(raw.replace('⁵', '⁵⁶')), 'Café ﬂowers 🪴 [redacted] end');
 });
 
-test('a page-only telephone followed by hours never reaches either reviewer', async (t) => {
+test('a phone is masked and explicit hours reach the website reviewer', async (t) => {
   const run = noticeReview(t);
   const { input, review, payloads } = await run('Tel: 800 555 - 9:00 AM to 6:00 PM.');
-  assert.equal(input.hiddenTime, true);
-  assert.equal(review.draftOnly, true);
-  assert.equal(payloads.length, 1);
-  assertScreened(payloads[0]);
+  assert.equal(input.hiddenTime, false);
+  assert.equal(review.draftOnly, false);
+  assert.equal(payloads.length, 3);
+  for (const payload of payloads) assertScreened(payload);
   assert.ok(input.checkerPages.flat().includes('Tel: [phone] - 9:00 AM to 6:00 PM.'));
 });
 
@@ -3509,10 +3705,10 @@ test('contact and inbox phones override numeric exceptions only for the matching
       add.run(2, '98 765', other.project_id, other.id);
     },
   );
-  // A masked "Licence No." instruction cannot clear review. The other
+  // A masked licence number does not change the invitation. The other
   // company's inbox digits must still be visible on the screened page.
-  assert.deepEqual(calls, ['writer']);
-  assert.equal(input.missingRestriction, true);
+  assert.deepEqual(calls, ['writer', 'script', 'site']);
+  assert.equal(input.missingRestriction, false);
   for (const payload of [...payloads, checkInput(script, input), input.checkerPages]) {
     assert.doesNotMatch(JSON.stringify(payload), /65432|87654|76543|67894|Private signature/);
   }
@@ -3852,16 +4048,16 @@ test('explicit closing times stay distinct at website review for the 22:20 reque
   }
 });
 
-test('a phone beside explicit hours and a day count stops after the screened writer', async (t) => {
+test('a phone beside explicit hours and a day count stays masked in each request', async (t) => {
   const run = noticeReview(t);
   for (const end of ['21:00', '23:00']) {
     const text = 'Tel 050 - 123 - 4567, 08:00 – 17:00,\n19:00 &ndash; ' + end + ', 7 days a week.';
     const hours = '08:00–17:00, 19:00–' + end;
     const expected = 'Tel [phone], ' + hours + ', 7 days [name].';
     const { payloads, review, input, script } = await run(text, clearSite, 4, text);
-    assert.equal(input.hiddenTime, true);
-    assert.equal(review.draftOnly, true);
-    assert.equal(payloads.length, 1);
+    assert.equal(input.hiddenTime, false);
+    assert.equal(review.draftOnly, false);
+    assert.equal(payloads.length, 3);
     assert.equal(input.service.description, '');
     for (const payload of [...payloads, checkInput(script, input), input.checkerPages])
       assertScreened(payload, hours);
@@ -3879,12 +4075,12 @@ test('compact hours stop locally regardless of words, separators or closing time
       'Online tour request window: 0800-' + end + '.',
       'Online tour submissions: 0800-' + end + '.',
       'Online tour requests accepted 0800-' + end + ' hrs only.',
-      '0800' + end,
-      'Closed ' + 'campus '.repeat(12) + '0800 ' + end + '.',
+      'Submission window: 0800' + end,
+      'Closed ' + 'tour '.repeat(12) + '0800 ' + end + '.',
     ]) {
       for (const quote of ['', notice]) {
         const { review, payloads, input } = await run(notice, clearSite, 4, quote);
-        assert.equal(input.hiddenTime, true);
+        assert.equal(input.hiddenTime || !!input.hiddenLimits.times.length, true, notice);
         assert.equal(review.draftOnly, true, notice);
         assert.match(review.illustrative, /website text could hide a time limit/);
         const html = renderToStaticMarkup(createElement(FlowDraftNotice, { review }));
@@ -3916,7 +4112,9 @@ test('compact hours stop locally regardless of words, separators or closing time
     '7, 0800, 7 days',
     'Apply by https://school.example/17:30.',
   ]) {
-    const { review, payloads } = await run(notice);
+    const bare = await run(notice);
+    for (const payload of bare.payloads) assertScreened(payload);
+    const { review, payloads } = await run('Submission window: ' + notice);
     assert.match(review.illustrative, /website text could hide a time limit/, notice);
     assert.equal(payloads.length, 1);
     assertScreened(payloads[0]);
@@ -4587,143 +4785,187 @@ test('the reviewed insurer check requires the original claim page and the driver
   );
 });
 
-test('Active Auto keeps the ISO date and checks the phone within its own line', async (t) => {
-  const { db, secrets, allow } = reviewHarness(t);
-  const root = process.env.ACTIVE_AUTO || path.resolve('../imt-video-activeauto');
-  const read = (name: string) => fs.readFileSync(path.join(root, name), 'utf8');
-  const facts: { id: string; quote: string; url: string }[] = JSON.parse(
-    read('in/facts.json'),
-  ).earlier_video_facts;
-  const risk = facts.find((f) => f.id === 'P10')!;
-  const list = facts.find((f) => f.id === 'F5')!;
-  assert.equal(risk.url, list.url);
-  // Same encoding repair and eight sources as out-check/reference.mjs.
-  const original = read('out/research_cache/services_insurance-claim-repairs.txt').replaceAll(
-    '\u00e2\u0080\u0093',
-    '–',
-  );
-  const page = original.replace(/\s+/g, ' ');
-  const quotes = [
-    risk.quote,
-    list.quote,
-    insurerInstruction,
-    'Sunday: Closed',
-    'Mon – Thu: 8AM',
-    'Send the insurer and the claim details on WhatsApp',
-    'Car make, model, year, and whether the car can be driven',
-    "This is Active Auto's only current physical workshop.",
-  ];
-  for (const quote of quotes) assert.ok(page.includes(quote), quote);
-  const lead = seedFlowCompany(db, {
-    company: {
-      name: 'Active Auto',
-      website: risk.url,
-      city: 'Dubai',
-      country: 'United Arab Emirates',
-    },
-    service,
-    dna: [
-      {
-        key: 'how_sell',
-        answer: 'Insurance repair intake',
-        quotes: quotes.map((quote) => ({ quote })),
-      },
-    ],
-  });
-  allow(lead.project_id);
-  const update = db.prepare(
-    'UPDATE dna_sources SET text=? WHERE project_id=? AND lead_id=? AND url=?',
-  );
-  // Flattening the navigation joins "before you buy", "14 services" and
-  // the contact number in a single clause. Keep that version local.
-  update.run(page, lead.project_id, lead.id, risk.url);
-  const flat = flowContext(db, lead, { name: service, description: '' }, 1);
-  assert.equal(flat.hiddenTime, true);
-  assert.match(flat.checkerPages[0].join(' '), /2026-12-27/);
-  update.run(original, lead.project_id, lead.id, risk.url);
-  // Both the text-only import and the complete archived HTML must work,
-  // with navigation, testimonial, contact details and hours still present.
-  const separate = flowContext(db, lead, { name: service, description: '' }, 1);
-  assert.equal(separate.approvedLine, 'Unclear documents can slow a claim.');
-  const answer = activeAutoAnswer(separate.approvedLine, insurerInstruction);
-  assert.equal(buildFlowScript(answer, separate, (s) => s).review?.draftOnly, false);
-  const privateDetails =
-    /22nd|Industrial Area|Nabil|Nuwan|Wijeyesekare|197.?8160|\+971|@|https?:|source_id|activeauto\.me/i;
-  assert.doesNotMatch(
-    JSON.stringify([flowPrompt(separate).input, separate.checkerPages]),
-    privateDetails,
-  );
-  const html = read('out/research_cache/services_insurance-claim-repairs.html');
-  db.prepare(
-    "UPDATE dna_sources SET content_type='text/html',html_gz=?,proof_text=? WHERE project_id=? AND lead_id=? AND url=?",
-  ).run(gzipSync(html), evidenceText(html), lead.project_id, lead.id, risk.url);
-  const input = flowContext(db, lead, { name: service, description: '' }, 1);
-  assert.equal(input.facts.length, 7);
-  assert.ok(input.facts.includes(list.quote));
-  assert.ok(input.facts.includes(insurerInstruction));
-  assert.equal(input.missingRestriction, false);
-  assert.equal(input.hiddenTime, false);
-  assert.deepEqual(input.restrictions, ['Sunday: Closed']);
-  assert.equal(input.approvedLine, 'Unclear documents can slow a claim.');
-  const raw = activeAutoAnswer(input.approvedLine, insurerInstruction);
-  const received: SitePayload[] = [];
-  let reviewedChat: FlowScript['demo']['chat'] | undefined;
-  const result = await writeFlow(
-    {
-      db,
-      secrets,
-      generate: async (config, system, payload, options) => {
-        assert.equal(config.provider, 'agy');
-        assert.ok(schemaGuard(options.answerSchema));
-        assert.doesNotMatch(JSON.stringify(payload), privateDetails);
-        if (options.op === 'video_kit') {
-          assert.deepEqual(payload, flowPrompt(input).input);
-          return raw;
+for (const allPages of [false, true])
+  test(
+    'Active Auto approved repair kit with ' + (allPages ? 'all seven pages' : 'the claim page'),
+    async (t) => {
+      const { db, secrets, allow } = reviewHarness(t);
+      const root = process.env.ACTIVE_AUTO || path.resolve('../imt-video-activeauto');
+      const read = (name: string) => fs.readFileSync(path.join(root, name), 'utf8');
+      const facts: { id: string; quote: string; url: string }[] = JSON.parse(
+        read('in/facts.json'),
+      ).earlier_video_facts;
+      const risk = facts.find((f) => f.id === 'P10')!;
+      const list = facts.find((f) => f.id === 'F5')!;
+      assert.equal(risk.url, list.url);
+      // Same encoding repair and eight sources as out-check/reference.mjs.
+      const original = read('out/research_cache/services_insurance-claim-repairs.txt').replaceAll(
+        '\u00e2\u0080\u0093',
+        '–',
+      );
+      const page = original.replace(/\s+/g, ' ');
+      const quotes = [
+        risk.quote,
+        list.quote,
+        insurerInstruction,
+        'Sunday: Closed',
+        'Mon – Thu: 8AM',
+        'Send the insurer and the claim details on WhatsApp',
+        'Car make, model, year, and whether the car can be driven',
+        "This is Active Auto's only current physical workshop.",
+      ];
+      for (const quote of quotes) assert.ok(page.includes(quote), quote);
+      const lead = seedFlowCompany(db, {
+        company: {
+          name: 'Active Auto',
+          website: risk.url,
+          city: 'Dubai',
+          country: 'United Arab Emirates',
+        },
+        service,
+        dna: [
+          {
+            key: 'how_sell',
+            answer: 'Insurance repair intake',
+            quotes: quotes.map((quote) => ({ quote })),
+          },
+        ],
+      });
+      allow(lead.project_id);
+      const update = db.prepare(
+        'UPDATE dna_sources SET text=? WHERE project_id=? AND lead_id=? AND url=?',
+      );
+      // Flattening removes block boundaries. The contact number must still
+      // stay out of all outgoing fields.
+      update.run(page, lead.project_id, lead.id, risk.url);
+      const flat = flowContext(db, lead, { name: service, description: '' }, 1);
+      assert.doesNotMatch(
+        JSON.stringify([flowPrompt(flat).input, flat.checkerPages]),
+        /197.?8160|\+971|@/,
+      );
+      assert.match(flat.checkerPages[0].join(' '), /2026-12-27/);
+      update.run(original, lead.project_id, lead.id, risk.url);
+      // Both the text-only import and the complete archived HTML must work,
+      // with navigation, testimonial, contact details and hours still present.
+      const separate = flowContext(db, lead, { name: service, description: '' }, 1);
+      assert.equal(separate.approvedLine, 'Unclear documents can slow a claim.');
+      const answer = activeAutoAnswer(separate.approvedLine, insurerInstruction);
+      assert.equal(buildFlowScript(answer, separate, (s) => s).review?.draftOnly, false);
+      const privateDetails =
+        /22nd|Industrial Area|Nabil|Nuwan|Wijeyesekare|Akshay|kimberly|vegas|Bahadur|Eltahan|Ramzi|Haber|197.?8160|\+971|@|https?:|source_id|activeauto\.me/i;
+      assert.doesNotMatch(
+        JSON.stringify([flowPrompt(separate).input, separate.checkerPages]),
+        privateDetails,
+      );
+      const html = read('out/research_cache/services_insurance-claim-repairs.html');
+      db.prepare(
+        "UPDATE dna_sources SET content_type='text/html',html_gz=?,proof_text=? WHERE project_id=? AND lead_id=? AND url=?",
+      ).run(gzipSync(html), evidenceText(html), lead.project_id, lead.id, risk.url);
+      if (allPages) {
+        const add = db.prepare(
+          `INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,content_type,proof_text,html_gz)
+       VALUES(?,?,'website',?,?,?,?,'text/html',?,?)`,
+        );
+        for (const file of [
+          'home',
+          'about',
+          'contact',
+          'services',
+          'services_accident-collision-repair',
+          'services_car-recovery',
+        ]) {
+          const extra = read('out/research_cache/' + file + '.html');
+          const text = evidenceText(extra);
+          const url = new URL(file === 'home' ? '/' : '/' + file.replace('_', '/'), risk.url).href;
+          add.run(
+            lead.project_id,
+            lead.id,
+            url,
+            text,
+            file,
+            new Date().toISOString(),
+            text,
+            gzipSync(extra),
+          );
         }
-        assert.equal(options.op, 'video_kit_check');
-        if (system === checkPrompt) {
-          reviewedChat = (payload as ReturnType<typeof checkInput>).script.demo.chat;
-          return { verdict: 'pass', problems: [] };
+      }
+      const input = flowContext(db, lead, { name: service, description: '' }, 1);
+      assert.equal(input.checkerPages.length, allPages ? 7 : 1);
+      assert.equal(input.facts.length, 7);
+      assert.ok(input.facts.includes(list.quote));
+      assert.ok(input.facts.includes(insurerInstruction));
+      assert.equal(input.missingRestriction, false);
+      assert.equal(input.hiddenTime, false);
+      assert.deepEqual(input.restrictions, ['Sunday: Closed']);
+      assert.equal(input.approvedLine, 'Unclear documents can slow a claim.');
+      const raw = activeAutoAnswer(input.approvedLine, insurerInstruction);
+      const received: SitePayload[] = [];
+      let reviewedChat: FlowScript['demo']['chat'] | undefined;
+      const result = await writeFlow(
+        {
+          db,
+          secrets,
+          generate: async (config, system, payload, options) => {
+            assert.equal(config.provider, 'agy');
+            assert.ok(schemaGuard(options.answerSchema));
+            assert.doesNotMatch(JSON.stringify(payload), privateDetails);
+            if (options.op === 'video_kit') {
+              assert.deepEqual(payload, flowPrompt(input).input);
+              return raw;
+            }
+            assert.equal(options.op, 'video_kit_check');
+            if (system === checkPrompt) {
+              reviewedChat = (payload as ReturnType<typeof checkInput>).script.demo.chat;
+              return { verdict: 'pass', problems: [] };
+            }
+            assert.equal(system, sitePrompt);
+            const batch = payload as SitePayload;
+            received.push(batch);
+            return clearSite(batch);
+          },
+        },
+        lead,
+        'Reviewer',
+        input,
+        () => {},
+      );
+      assert.equal(result.review?.draftOnly, false);
+      assert.equal(result.review.check?.verdict, 'pass');
+      assert.equal(result.story, raw.story);
+      assert.equal(result.demo.title, 'Repair enquiry');
+      assert.equal(openingBand(1, result.demo), 'Sunday · Workshop closed');
+      assert.equal(result.demo.nextDay, raw.nextDay);
+      assert.equal(result.demo.nextTime, raw.nextTime);
+      assert.equal(result.demo.channel, raw.channel);
+      assert.equal(result.demo.siteLine, raw.siteLine);
+      assert.equal(
+        result.demo.chat[3].text,
+        'Ask your insurer to confirm Active Auto for your claim before moving the car.',
+      );
+      if (allPages)
+        assert.equal(new Set(received.flatMap((b) => b.passages.map((p) => p.page))).size, 7);
+      else assert.equal(received.length, 2);
+      assert.deepEqual(reviewedChat?.[2].attachments, raw.attachments);
+      for (const { invitation } of received) {
+        assert.deepEqual(invitation.request, reviewedChat);
+        assert.equal(invitation.day, 'Sunday');
+        assert.equal(invitation.time, '10:40');
+        assert.equal(invitation.staffReview, 'Monday 8:00 AM');
+      }
+      for (const batch of received)
+        assert.ok(Buffer.byteLength(JSON.stringify(batch.passages)) <= 9600);
+      const reviewed = received.flatMap((batch) => batch.passages.map((p) => p.text));
+      assert.ok(reviewed.some((text) => text.includes('2026-12-27')));
+      for (const sentences of input.checkerPages) {
+        for (const [index, sentence] of sentences.entries()) {
+          const pair = index ? sentences[index - 1] + ' ' + sentence : sentence;
+          assert.ok(reviewed.some((text) => text.includes(pair)));
         }
-        assert.equal(system, sitePrompt);
-        const batch = payload as SitePayload;
-        received.push(batch);
-        return clearSite(batch);
-      },
+      }
+      assert.ok(reviewed.join(' ').length > 11000);
+      assert.doesNotMatch(JSON.stringify(received), /@|https?:|source_id|\+971|activeauto\.me/i);
     },
-    lead,
-    'Reviewer',
-    input,
-    () => {},
   );
-  assert.equal(result.review?.draftOnly, false);
-  assert.equal(result.review.check?.verdict, 'pass');
-  assert.equal(result.story, raw.story);
-  assert.equal(result.demo.title, 'Repair enquiry');
-  assert.equal(openingBand(1, result.demo), 'Sunday · Workshop closed');
-  assert.equal(result.demo.nextDay, raw.nextDay);
-  assert.equal(result.demo.nextTime, raw.nextTime);
-  assert.equal(result.demo.channel, raw.channel);
-  assert.equal(result.demo.siteLine, raw.siteLine);
-  assert.equal(
-    result.demo.chat[3].text,
-    'Ask your insurer to confirm Active Auto for your claim before moving the car.',
-  );
-  assert.equal(received.length, 2);
-  assert.deepEqual(reviewedChat?.[2].attachments, raw.attachments);
-  for (const { invitation } of received) {
-    assert.deepEqual(invitation.request, reviewedChat);
-    assert.equal(invitation.day, 'Sunday');
-    assert.equal(invitation.time, '10:40');
-    assert.equal(invitation.staffReview, 'Monday 8:00 AM');
-  }
-  const reviewed = received.flatMap((batch) => batch.passages.map((p) => p.text));
-  assert.ok(reviewed.some((text) => text.includes('2026-12-27')));
-  for (const sentence of input.checkerPages[0])
-    assert.ok(reviewed.some((text) => text.includes(sentence)));
-  assert.ok(reviewed.join(' ').length > 11000);
-  assert.doesNotMatch(JSON.stringify(received), /@|https?:|source_id|\+971|activeauto\.me/i);
-});
 
 test('only the approved claim page supports the shortened risk line', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-claim-'));

@@ -13,10 +13,12 @@ const routing =
 // Identifying the company's sole location doesn't limit intake. Keep testing
 // the rest of the sentence, including any restrictions at that location.
 export function limiting(text: string) {
-  const policy = text.replace(
-    /\b(our|the|[\p{L}]+['’]s) only (?=(?:current )?(?:physical )?(?:workshop|office|clinic|branch|location)\b)/giu,
-    '$1 ',
-  );
+  const policy = text
+    .replace(/\b(?:tel\.?|phone|mobile|licence|reg\.?) no\.(?= *(?:\d|\[phone\]))/gi, '')
+    .replace(
+      /\b(our|the|[\p{L}]+['’]s) only (?=(?:current )?(?:physical )?(?:workshop|office|clinic|branch|location)\b)/giu,
+      '$1 ',
+    );
   return [negative, interruption, condition, routing].some((pattern) => pattern.test(policy));
 }
 
@@ -25,7 +27,9 @@ export function limiting(text: string) {
 export function partitionQuote(quote: string) {
   const parts = quote
     .trim()
-    .split(/(?<!\b(?:Mr|Mrs|Ms|Dr|Prof)\.)(?<!\b(?:No|Reg)\.(?=\s+(?:\d|\[phone\])))(?<=[.!?])\s+|[\r\n]+/i);
+    .split(
+      /(?<!\b(?:Mr|Mrs|Ms|Dr|Prof)\.)(?<!\b(?:No|Reg)\.(?=\s+(?:\d|\[phone\])))(?<=[.!?])\s+|[\r\n]+/i,
+    );
   const groups: string[] = [];
   for (const raw of parts) {
     const part = raw.trim();
