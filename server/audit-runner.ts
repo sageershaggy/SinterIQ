@@ -8,9 +8,10 @@ import {
   applyAudit,
   collectAudit,
   companyVersion,
+  saveAuditReadings,
   type Transport,
 } from './audit-company';
-import { combineReaders } from './audit-reader';
+import { combineReaders, InvalidReading } from './audit-reader';
 import { auditRechecks, repairPriority } from './audit-rechecks';
 import {
   askReaders,
@@ -372,6 +373,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
         else {
           step = 'The readers could not verify all evidence. Review the website and DNA.';
           const pair = await askReaders(db, secrets, p, data.input, active, unchanged, waiting);
+          if (!active() || !unchanged()) throw new AuditWait();
           const combined = combineReaders(data.input, ...pair.readings);
           outcome = {
             reading: { data, result: combined, models: pair.models },
@@ -387,7 +389,10 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
         retryLater = e.retry;
         terminal = !e.retry;
       } else if (e instanceof AuditWait) error = e.message;
-      else if (terminal) error = 'Reader reply lost. Check manually before retrying.';
+      else if (e instanceof InvalidReading) {
+        terminal = true;
+        error = step;
+      } else if (terminal) error = 'Reader reply lost. Check manually before retrying.';
       else if (e instanceof AiUnavailable)
         error =
           e.code === 'timeout'
@@ -434,6 +439,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
       result = db
         .transaction(() => {
           if (!active()) return;
+          if (outcome?.reading && unchanged()) saveAuditReadings(db, lead, null, outcome.reading);
           update(row, 'failed', attempts, 'The website evidence could not be saved. ' + reason);
           return 'failed';
         })

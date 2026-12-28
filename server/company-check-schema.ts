@@ -84,7 +84,7 @@ function restoreRollback(db: DB) {
     // Only the rollback keys are read, through the meta primary key.
     for (const table of [
       'lead_website_emails', 'company_checks', 'address_confirmation_history', 'flow_kits',
-      'audit_queue', 'audit_journal', 'audit_changes', 'email_test_sends',
+      'audit_queue', 'audit_journal', 'audit_changes', 'audit_readings', 'email_test_sends',
     ]) {
       const fields = db.prepare('SELECT name FROM pragma_table_info(?)').pluck().all(table) as string[];
       if (fields.some(name => !/^[a-z_]+$/.test(name))) throw new Error('Unexpected rollback column.');

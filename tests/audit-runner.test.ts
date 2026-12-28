@@ -10,7 +10,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import request from 'supertest';
 import { schemaGuard } from '../services/agy-bridge/input';
 import { modelFor, ModelAccessError, parseAgyOutput } from '../services/agy-bridge/agy';
-import { activeCompany, undoAudit, type Transport } from '../server/audit-company';
+import { activeCompany, collectAudit, undoAudit, type Transport } from '../server/audit-company';
+import { HttpError } from '../server/validation';
 import { WebsiteHttpError } from '../server/network';
 import {
   auditPrompt,
@@ -23,10 +24,10 @@ import {
 import { createAuditRunner, configureAudit, auditProgress } from '../server/audit-runner';
 import { installDataAuditSchema } from '../server/data-audit-schema';
 import { repairBatchSql, repairKeySql } from '../server/audit-rechecks';
-import { auditRepairNote, currentCheck } from '../server/company-check';
+import { auditReadings, auditRepairNote, currentCheck } from '../server/company-check';
 import { checkByPerson, recordCompanyCheck } from '../server/record-company-check';
 import { upsertDnaSource } from '../server/dna-sources';
-import { now, type DB } from '../server/database';
+import { hash, now, type DB } from '../server/database';
 import { saveProjectAi } from '../server/project-ai';
 import { poolOf, restAfter, worked } from '../server/worker-pool';
 import { pauseAll, setWorkerControl, workerName } from '../server/worker-controls';
@@ -66,6 +67,8 @@ const before = {
 };
 const input: ReaderInput = {
   id: 1,
+  name: 'Example Workshop',
+  country: 'France',
   run: 1,
   record: 'RECORD 1',
   pages: [{ id: 1, url: website, title: 'Home', text: content }],
@@ -159,6 +162,71 @@ test('strict form, every quoted source, hidden quotes, address coverage and two 
   assert.ok(pair({ site: { ...line.site, v: 'related' } }).reason);
   assert.ok(pair({ country: { ...line.country, v: 'unclear' } }).reason);
   assert.deepEqual(pair({ emails: { ok: [], bad: [[email, 'jobs']] } }).recipients, []);
+});
+
+test('only cosmetic fixes are ignored and they never substitute for site or country proof', () => {
+  const record = {
+    ...input,
+    name: 'The A & B Works',
+    country: 'United Arab Emirates',
+    answers: [],
+    pages: [{ ...input.pages[0], text: 'The A & B Works makes tools. Our office is in Dubai.' }],
+  };
+  const line = {
+    ...good(1),
+    site: { v: 'own', src: 1, quote: 'The A & B Works makes tools' },
+    country: { v: 'yes', src: 1, quote: 'Our office is in Dubai.', actual: '' },
+  };
+  const first = verifyReader(record, line);
+  const reason = (name: string, country = 'uae') =>
+    combineReaders(
+      record,
+      first,
+      verifyReader(record, { ...line, fix: { name, country, city: '' } }),
+    ).reason;
+  for (const suffix of [
+    'LLC',
+    'L.L.C',
+    'LLC.',
+    'FZE',
+    'FZ-LLC',
+    'FZCO',
+    'WLL',
+    'W.L.L.',
+    'Est.',
+    'Establishment',
+    'Co.',
+    'Company',
+    'Ltd',
+    'Limited',
+    'PJSC',
+    'PSC',
+    'Group',
+    'Trading',
+    'Trading Co. LLC',
+  ]) {
+    assert.equal(reason('a AND b-works, ' + suffix), '', suffix);
+  }
+  for (const name of [
+    'A and C Works',
+    'A & B Works East',
+    'A & B Trading Works',
+    'Group A & B Works',
+  ])
+    assert.match(reason(name), /name and country/);
+  assert.match(reason('', 'Oman'), /name and country/);
+  assert.match(reason('', 'UAE and Oman'), /name and country/);
+  const saudi = {
+    ...record,
+    country: 'KSA',
+    pages: [{ ...record.pages[0], text: 'The A & B Works makes tools. Our office is in Riyadh.' }],
+  };
+  const r = verifyReader(saudi, {
+    ...line,
+    country: { ...line.country, quote: 'Our office is in Riyadh.' },
+    fix: { name: '', country: 'saudi arabia', city: '' },
+  });
+  assert.equal(combineReaders(saudi, r, r).reason, '');
 });
 
 test('bounded fill follows the five bands and skips archived and current readings, including BDA holds', async (t) => {
@@ -279,6 +347,8 @@ async function setup(t: TestContext, transport: Transport = {}) {
     ops: [] as string[],
     leases: [] as { bulk: boolean; op: string }[],
     prompts: [] as string[],
+    systems: [] as string[],
+    adjust: (_line: ReturnType<typeof good>, _op: string) => {},
     slots: 4,
     invalid: false,
     move: false,
@@ -333,10 +403,11 @@ async function setup(t: TestContext, transport: Transport = {}) {
     state.peak = Math.max(++state.active, state.peak);
     const text = job.input.parts[0].text;
     state.prompts.push(text);
+    state.systems.push(job.system);
     const id = Number(/RECORD (\d+)/.exec(text)?.[1]);
     const line = good(id);
     if (state.invalid) line.site.quote = 'Invented text that is absent';
-    if (state.failure === 'record') line.country.quote = site;
+    state.adjust(line, job.op);
     if (state.dna)
       line.dna = { offer: state.keep || job.op === 'audit_sonnet' ? 'ok' : correction };
     if (state.unclear) line.country.v = 'unclear';
@@ -416,6 +487,58 @@ async function setup(t: TestContext, transport: Transport = {}) {
   };
 }
 
+test('website diagnostics classify known failures without logging remote content or secrets', async (t) => {
+  const { db, runner, begin, add, state } = await setup(t, {
+    fetchWebsite: async () => {
+      throw new TypeError('fetch failed: private page text ' + email + ' token=secret');
+    },
+  });
+  const id = await add();
+  const lead = activeCompany(db, 1, id)!;
+  const logs: unknown[] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => logs.push(args));
+  const coded = (code: string) => Object.assign(new Error('private page text ' + email), { code });
+  for (const [error, reason] of [
+    [coded('ECONNRESET'), /reset the connection/],
+    [coded('EPROTO'), /secure connection/],
+    [coded('ERR_TLS_CERT_ALTNAME_INVALID'), /HTTPS/],
+    [coded('HPE_INVALID_HEADER_TOKEN'), /invalid HTTP/],
+    [coded('ERR_INVALID_URL'), /address is invalid/],
+    [
+      new HttpError(400, 'Only public HTTP(S) websites on standard ports are supported.'),
+      /address is invalid/,
+    ],
+    [
+      new HttpError(502, 'Remote redirect refused. Use the final public URL.'),
+      /redirects too many/,
+    ],
+    [new HttpError(413, 'The remote response is too large.'), /too large/],
+    [new HttpError(422, 'This URL does not serve a readable web page.'), /unsupported file type/],
+  ] as const) {
+    await assert.rejects(
+      collectAudit(db, lead, {
+        fetchText: async () => '',
+        fetchWebsite: async () => {
+          throw error;
+        },
+      }),
+      reason,
+    );
+  }
+  await begin();
+  for (let i = 0; i < 3; i++) await runner.runNext();
+  assert.equal(
+    auditRepairNote(db, lead),
+    'The website could not be read. Check the address and access permissions.',
+  );
+  assert.deepEqual(state.ops, []);
+  assert.match(JSON.stringify(logs.at(-1)), /TypeError/);
+  assert.match(JSON.stringify(logs.at(-1)), /fetch failed/);
+  assert.match(JSON.stringify(logs), /HPE_INVALID_HEADER_TOKEN/);
+  assert.match(JSON.stringify(logs.at(-1)), new RegExp('"lead":' + id));
+  assert.doesNotMatch(JSON.stringify(logs), /private|desk@|secret|token=/);
+});
+
 test('missing website goes to BDA, 403 fails once, and missing redirect hosts do not condemn the saved address', async (t) => {
   const { db, runner, add, begin, state } = await setup(t, {
     fetchText: undefined,
@@ -475,7 +598,13 @@ test('expired certificates on robots fail once without a check or DNA run', asyn
   assert.equal(state.reads, 0);
   assert.deepEqual(state.ops, []);
   for (const table of ['company_checks', 'dna_runs', 'dna_sources'])
-    assert.equal(db.prepare('SELECT count(*) FROM ' + table).pluck().get(), 0);
+    assert.equal(
+      db
+        .prepare('SELECT count(*) FROM ' + table)
+        .pluck()
+        .get(),
+      0,
+    );
 });
 
 for (const cause of ['timeout', '429', '503', 'robots'] as const) {
@@ -676,7 +805,7 @@ test('a failed re-check stays exhausted across restart until another DNA run', a
   state.invalid = false;
   configureAudit(db, start);
   await runner.runNext();
-  assert.equal(state.reads, 3);
+  assert.equal(state.reads, 1);
   assert.equal(
     db
       .prepare('SELECT count(*) FROM company_checks WHERE project_id=1 AND lead_id=?')
@@ -687,10 +816,10 @@ test('a failed re-check stays exhausted across restart until another DNA run', a
   configureAudit(db, { ...start, running: false });
   newDna(db, id);
   await runner.runNext();
-  assert.equal(state.reads, 3);
+  assert.equal(state.reads, 1);
   configureAudit(db, start);
   await runner.runNext();
-  assert.equal(state.reads, 4);
+  assert.equal(state.reads, 2);
   assert.equal(auditProgress(db).checked, 1);
 });
 
@@ -1057,13 +1186,42 @@ test('one runner, two companies at once, lower worker cap wins', async (t) => {
   assert.equal(state.peak, 1);
   assert.equal(auditProgress(db).queued, 2);
 });
-test('bad quotes retry three times then leave one repair note, no raw provider data', async (t) => {
+for (const rejected of ['audit_sonnet', 'audit_opus']) {
+  test(
+    'correct only the rejected ' + rejected + ' reading, with a fresh lease and blind peer',
+    async (t) => {
+      const { db, runner, add, begin, state } = await setup(t);
+      await add();
+      state.adjust = (line, op) => {
+        if (op === rejected && state.ops.filter((o) => o === rejected).length === 1)
+          line.emails.ok = [];
+      };
+      await begin();
+      await runner.runNext();
+      assert.deepEqual(state.ops, ['audit_sonnet', rejected, 'audit_opus']);
+      assert.equal(state.leases.length, 3);
+      const correction = state.ops.lastIndexOf(rejected);
+      state.systems.forEach((prompt, i) => {
+        if (i === correction)
+          assert.match(prompt, /Your last reply was rejected: Invalid address decision\. Fix it\./);
+        else assert.equal(prompt, auditPrompt);
+      });
+      assert.equal(state.reads, 1);
+      assert.equal(db.prepare('SELECT count(*) FROM audit_readings').pluck().get(), 2);
+      assert.equal(auditProgress(db).checked, 1);
+    },
+  );
+}
+
+test('bad quotes get one correction then leave one repair note, no raw provider data', async (t) => {
   const { db, state, runner, add, begin } = await setup(t);
   const id = await add();
   state.invalid = true;
   await begin();
   for (let i = 0; i < 4; i++) await runner.runNext();
-  assert.equal(state.ops.length, 3);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet']);
+  assert.match(state.systems[1], /Your last reply was rejected: Invalid audit quote\. Fix it\./);
+  assert.equal(state.reads, 1);
   assert.equal(auditProgress(db).failed, 1);
   assert.equal(auditProgress(db).done, 1);
   assert.equal(auditProgress(db).held, 1);
@@ -1217,7 +1375,6 @@ for (const failure of [
   'malformed',
   'worker',
   'timeout',
-  'record',
   'apply',
 ]) {
   test(
@@ -1249,7 +1406,7 @@ for (const failure of [
         if (failure === 'website') db.exec('UPDATE audit_queue SET retry_at=0');
         await runner.runNext();
       }
-      const attempts = ['lost', 'record', 'apply'].includes(failure) ? 1 : 3;
+      const attempts = ['lost', 'apply'].includes(failure) ? 1 : 3;
       assert.deepEqual(db.prepare('SELECT state,attempts FROM audit_queue').get(), {
         state: 'failed',
         attempts,
@@ -1261,11 +1418,14 @@ for (const failure of [
       assert.ok(note);
       assert.doesNotMatch(note, /private detail|desk@/);
       assert.equal(note, auditProgress(db).last_error);
-      if (failure === 'apply' || failure === 'record') {
+      if (failure === 'apply') {
         assert.equal(state.ops.length, 2);
         assert.match(note, /could not be saved/);
-        if (failure === 'record') assert.match(note, /Quote the page that shows the country\./);
-        else assert.match(note, /Review the company manually\./);
+        assert.match(note, /Review the company manually\./);
+        assert.equal(
+          db.prepare('SELECT count(*) FROM audit_readings WHERE check_id IS NULL').pluck().get(),
+          2,
+        );
       }
       const get = async (path: string) =>
         (
@@ -1286,6 +1446,162 @@ for (const failure of [
     },
   );
 }
+
+test('screening cannot remove a denial or make an unrelated name prove a positive verdict', () => {
+  const screened = {
+    ...input,
+    answers: [],
+    pages: [
+      {
+        ...input.pages[0],
+        proofText: 'Example Workshop makes tools. We do not claim that ' + country,
+      },
+    ],
+  };
+  const weak = verifyReader(screened, good(1));
+  assert.equal(weak.proof.country, false);
+  assert.match(combineReaders(screened, weak, weak).reason, /office/);
+  const wrong = verifyReader(screened, { ...good(1), site: { v: 'own', src: 1, quote: country } });
+  assert.equal(combineReaders(screened, wrong, wrong).site, false);
+  assert.match(combineReaders(screened, wrong, wrong).reason, /belongs/);
+});
+
+test('a literal quote that does not prove the country leads to a hold before saving', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const id = await add();
+  // Both quotes exist on the cited page. The old reader accepted this and save threw 409.
+  state.adjust = (line) => {
+    line.country.quote = site;
+  };
+  await begin();
+  await runner.runNext();
+  const lead = activeCompany(db, 1, id)!;
+  assert.equal(auditProgress(db).held, 1);
+  assert.equal(auditProgress(db).failed, 0);
+  assert.match(auditRepairNote(db, lead)!, /office/);
+  assert.equal(currentCheck(db, lead).checked, false);
+  assert.deepEqual(
+    auditReadings(db, lead).map((r) => r.country_quote),
+    [site, site],
+  );
+});
+
+test('matching verdicts use only the supporting quote for each field, with the correct model', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const id = await add();
+  state.adjust = (line, op) => {
+    if (op === 'audit_sonnet') line.site.quote = country;
+    else line.country.quote = site;
+  };
+  await begin();
+  await runner.runNext();
+  const lead = activeCompany(db, 1, id)!;
+  const check = currentCheck(db, lead);
+  assert.equal(check.checked, true);
+  assert.deepEqual(
+    check.evidence.map((e) => [e.model, e.field, e.quote]),
+    [
+      ['agy/claude-sonnet-5-5', 'country', country],
+      ['agy/claude-opus-5-5', 'website', site],
+    ],
+  );
+  assert.deepEqual(
+    auditReadings(db, lead).map((r) => r.site_quote),
+    [country, site],
+  );
+  undoAudit(db, 1, id, lead.check_id);
+  assert.deepEqual(auditReadings(db, lead), []);
+});
+
+test('a site disagreement keeps both scrubbed readings private to Managers and assigned BDAs', async (t) => {
+  const { db, state, runner, add, begin, app } = await setup(t);
+  const id = await add();
+  state.adjust = (line, op) => {
+    line.why = 'Check ' + op + ' ' + email + ' or +33 123 456 789';
+    line.fix.city = email;
+    if (op === 'audit_opus') {
+      line.site.v = 'other';
+      line.country.v = 'no';
+      line.country.actual = 'Germany ' + email;
+      line.emails = { ok: [], bad: [[email, 'private bad decision']] };
+    }
+  };
+  await begin();
+  await runner.runNext();
+  const lead = activeCompany(db, 1, id)!;
+  assert.equal(currentCheck(db, lead).checked, false);
+  assert.match(auditRepairNote(db, lead)!, /belongs/);
+  assert.equal(db.prepare('SELECT count(*) FROM dna_sources').pluck().get(), 0);
+  installDataAuditSchema(db);
+  const rows = db
+    .prepare(
+      'SELECT * FROM audit_readings WHERE project_id=1 AND lead_id=? AND check_id=? ORDER BY rowid',
+    )
+    .all(id, lead.check_id) as Record<string, unknown>[];
+  assert.deepEqual(
+    rows.map((r) => [
+      r.site_v,
+      r.site_src,
+      r.country_v,
+      r.country_src,
+      r.emails_ok_count,
+      r.emails_bad_count,
+    ]),
+    [
+      ['own', 1, 'yes', 1, 1, 0],
+      ['other', 1, 'no', 1, 0, 1],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(rows), /desk@|123 456|private bad|shipyards|secret text/);
+  assert.deepEqual(auditReadings(db, { ...lead, project_id: 2 }), []);
+  for (const [account, role] of [
+    [2, 'researcher'],
+    [3, 'sales'],
+  ] as const) {
+    db.prepare(
+      "INSERT INTO accounts(id,username,name,role,password_hash,password_set,created_at) VALUES(?,?,?,?,'unused',1,?)",
+    ).run(account, role, role, role, now());
+    db.prepare(
+      'INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(1,?,1,?)',
+    ).run(account, now());
+    db.prepare(
+      "INSERT INTO sessions(token_hash,account_id,csrf_token,expires_at) VALUES(?,?,'csrf',?)",
+    ).run(hash(String(account).repeat(64)), account, Date.now() + 3600000);
+  }
+  const detail = async (account: number) =>
+    (
+      await request(app)
+        .get('/api/projects/1/leads/' + id)
+        .set('Cookie', 'innovista_session=' + String(account).repeat(64))
+        .expect(200)
+    ).body;
+  const manager = await detail(1);
+  const bda = await detail(2);
+  assert.equal(bda.stage, 'NEW');
+  assert.deepEqual(bda.company_check.recipients, []);
+  assert.deepEqual(bda.company_check.evidence, []);
+  assert.deepEqual(bda.company_check.readings, manager.company_check.readings);
+  assert.equal(bda.company_check.readings.length, 2);
+  assert.doesNotMatch(JSON.stringify(bda.company_check), /desk@|123 456|fix_json|actual/);
+  const sales = await detail(3);
+  assert.ok(sales.contact_locked);
+  assert.equal(sales.company_check.readings, undefined);
+  assert.equal(sales.company_check.reason, 'Review required.');
+  db.exec('UPDATE sessions SET view_as_account_id=3 WHERE account_id=1');
+  assert.equal((await detail(1)).company_check.readings, undefined);
+  const { CompanyCheck } = await import('../src/CompanyCheck');
+  const panel = renderToStaticMarkup(
+    h(CompanyCheck, { lead: bda, base: '', writable: true, refresh() {} }),
+  );
+  assert.match(
+    panel,
+    /Reader verdicts.*How reader verdicts work.*Reader 1.*Check audit_sonnet.*Reader 2.*Different company.*Check audit_opus/,
+  );
+  assert.ok(panel.includes(site) && panel.includes(country));
+  db.prepare('UPDATE leads SET contacts_erased_at=? WHERE project_id=1 AND id=?').run(now(), id);
+  assert.deepEqual(auditReadings(db, lead), []);
+  assert.equal(db.prepare('SELECT count(*) FROM audit_readings').pluck().get(), 0);
+});
 
 test('a verified pair can still record an unclear verdict', async (t) => {
   const { db, state, runner, add, begin } = await setup(t);

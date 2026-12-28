@@ -1,5 +1,20 @@
 import { countriesInQuote, hasWholeWords, provesCompanyLocation } from './country-proof.mjs';
 import { cleanSearchName } from './enrich';
+import { quoteMatchesSource } from './dna-proof';
+
+// A literal match alone can be a menu item, a sales territory or part of a longer name.
+export function readerProvesField(
+  company: { name: string; country: string },
+  field: 'website' | 'country',
+  quote: string,
+  page: string,
+  otherName?: string,
+) {
+  if (!quoteMatchesSource(quote, page)) return false;
+  if (field === 'country') return readerShowsCountry(company.country, quote, page);
+  const names = (name: string) => readerNamesCompany(name, quote) && readerNamesCompany(name, page);
+  return names(company.name) || (!!otherName && names(otherName));
+}
 
 // Addresses in these countries often stop at the city or emirate, and in Dubai at a district only it has.
 const cities: Record<string, string[]> = {

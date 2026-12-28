@@ -259,6 +259,15 @@ export interface Review {
   created_by: string;
   created_at: string;
 }
+export type AuditReading = {
+  model: string;
+  site_v: 'own' | 'related' | 'other' | 'hacked' | 'parked' | 'unreadable' | 'unclear';
+  site_quote: string;
+  country_v: 'yes' | 'no' | 'unclear';
+  country_quote: string;
+  why: string;
+};
+
 export interface Lead extends CompanyContact, Partial<CompanyContactFlags> {
   /** Available on company detail only. */
   company_check?: {
@@ -267,6 +276,7 @@ export interface Lead extends CompanyContact, Partial<CompanyContactFlags> {
     checked_at: string | null;
     checked_by: string | null;
     method: 'reader' | 'person' | null;
+    readings?: AuditReading[];
     dna_run_id: number | null;
     recipients: string[];
     evidence: { field: string; url: string; quote: string; date: string }[];

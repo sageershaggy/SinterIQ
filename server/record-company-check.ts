@@ -3,7 +3,7 @@ import { profileSiteInfo } from '../shared/dna';
 import { publicUrl } from '../shared/public-url';
 import type { Lead } from '../shared/types';
 import { acceptedRedirects, assertConfirmable, currentCheck, latestDna, provenAddress, type Company } from './company-check';
-import { readerNamesCompany, readerShowsCountry } from './reader-proof';
+import { readerProvesField } from './reader-proof';
 import { audit, now, websiteKey, type DB } from './database';
 import { quoteFinder } from './dna-proof';
 import { assertAddress } from './email';
@@ -136,13 +136,9 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
     }
     const page = verify(e.source_id, e.quote, e.url);
     if (e.field === 'country' && !located)
-      located = readerShowsCountry(lead.country, e.quote, page.text);
-    if (e.field === 'website' && !identified) {
-      // Cutting a quote inside a longer name or domain can make it look like a match.
-      const names = (name: string) =>
-        readerNamesCompany(name, e.quote) && readerNamesCompany(name, page.text);
-      identified = names(lead.name) || (!!e.other_name && names(e.other_name.name));
-    }
+      located = readerProvesField(lead, e.field, e.quote, page.text);
+    if (e.field === 'website' && !identified)
+      identified = readerProvesField(lead, e.field, e.quote, page.text, e.other_name?.name);
     return { ...e, date: page.fetched_at, source_id: page.id };
   });
   if (!identified) throw new HttpError(409, 'Quote the page that identifies the company.');

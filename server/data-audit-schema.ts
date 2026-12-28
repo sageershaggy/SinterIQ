@@ -32,6 +32,24 @@ export function installDataAuditSchema(db: DB) {
    created_at TEXT NOT NULL, undone_at TEXT, PRIMARY KEY(project_id,lead_id,check_id)
  );
  CREATE INDEX IF NOT EXISTS audit_undo_lead ON audit_journal(lead_id);
+ -- Source numbers refer to the crawl. Untrusted sites never become saved DNA pages.
+ -- A failed evidence transaction has no check to attach to.
+ CREATE TABLE IF NOT EXISTS audit_readings(
+   project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+   lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+   check_id INTEGER, model TEXT NOT NULL,
+   site_v TEXT NOT NULL, site_src INTEGER NOT NULL, site_quote TEXT NOT NULL,
+   country_v TEXT NOT NULL, country_src INTEGER NOT NULL, country_quote TEXT NOT NULL,
+   country_actual TEXT NOT NULL, fix_json TEXT NOT NULL,
+   emails_ok_count INTEGER NOT NULL, emails_bad_count INTEGER NOT NULL,
+   why TEXT NOT NULL, created_at TEXT NOT NULL,
+   UNIQUE(project_id,lead_id,check_id,model)
+ );
+ CREATE INDEX IF NOT EXISTS audit_readings_lead ON audit_readings(lead_id);
+ CREATE TRIGGER IF NOT EXISTS audit_readings_erased AFTER UPDATE OF contacts_erased_at ON leads
+ WHEN NEW.contacts_erased_at IS NOT NULL BEGIN
+   DELETE FROM audit_readings WHERE project_id=NEW.project_id AND lead_id=NEW.id;
+ END;
  CREATE TRIGGER IF NOT EXISTS audit_journal_erased AFTER UPDATE OF contacts_erased_at ON leads
  WHEN NEW.contacts_erased_at IS NOT NULL BEGIN
    UPDATE audit_journal SET undo_json='{}',version='' WHERE project_id=NEW.project_id AND lead_id=NEW.id;

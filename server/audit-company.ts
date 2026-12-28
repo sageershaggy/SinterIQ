@@ -4,15 +4,17 @@ import { isDnaExampleWebsite } from '../shared/dna';
 import { extractContacts } from '../shared/contact-extract';
 import { type Answer, type ReaderInput, combineReaders } from './audit-reader';
 import { identityVersion, latestDna, provenAddress } from './company-check';
-import { pageKey, readSite } from './crawl';
+import { pageKey, readSite, RobotsRefusal } from './crawl';
 import { audit, hash, now, websiteKey, type DB } from './database';
 import { insertDnaAnswers } from './dna';
 import { quoteMatchesSource } from './dna-proof';
 import {
   canonicalSourceUrl,
+  contactRedactListForLead,
   createGuardedCompanyFetch,
   getDnaLimits,
   isProfileSiteUrl,
+  scrubContactDetails,
   upsertDnaSource,
   type CollectSourcesOptions,
 } from './dna-sources';
@@ -121,25 +123,78 @@ export class AuditWebsiteFailure extends Error {
   }
 }
 
-function websiteFailure(error: unknown, website: string) {
+function websiteFailure(error: unknown, lead: Company) {
   const failure = error as NodeJS.ErrnoException & { hostname?: string };
-  if (failure?.code === 'CERT_HAS_EXPIRED')
-    throw new AuditWebsiteFailure(false, expiredWebsiteCertificate);
-  if (error instanceof ShortWebsiteError) throw new AuditWebsiteFailure(false, error.message);
-  if (
-    failure?.code === 'ENOTFOUND' &&
-    (!failure.hostname || failure.hostname === new URL(website).hostname)
-  )
-    return {
-      reason: "The website address does not exist any more. Find the company's current website.",
-      move: undefined,
-    };
+  const message = typeof failure?.message === 'string' ? failure.message : '';
+  const code =
+    typeof failure?.code === 'string'
+      ? failure.code
+      : (message.match(/\b(?:ECONNRESET|EPROTO|ERR_TLS_[A-Z_]+|HPE_[A-Z_]+)\b/)?.[0] ?? '');
   const status =
     error instanceof WebsiteHttpError
       ? error.remoteStatus
       : error instanceof HttpError
         ? error.status
         : 0;
+  // Parser and TLS messages can embed raw response bytes, credentials and URLs.
+  // Keep only known diagnostics and the error class, never the exception or its stack.
+  function report(reason: string) {
+    const name = error instanceof Error ? error.constructor.name : 'Error';
+    const diagnostic =
+      /^(?:ECONNRESET|ECONNREFUSED|EPROTO|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EPIPE|ERR_INVALID_URL|ERR_TOO_MANY_REDIRECTS|ERR_TLS_[A-Z_]{1,48}|HPE_[A-Z_]{1,48}|SQLITE_[A-Z_]{1,32})$/.test(
+        code,
+      )
+        ? code
+        : undefined;
+    const detail = message.match(
+      /^(?:No fresh proof|socket hang up|fetch failed|unexpected end of JSON input|invalid URL|parse error|invalid character in header content|database is locked|The page could not be read as text|The website resolves to a private or reserved network)\b/i,
+    )?.[0];
+    console.warn('[data-audit] website', {
+      lead: lead.id,
+      error: /^[A-Za-z]{1,48}$/.test(name) ? name : 'Error',
+      code: diagnostic,
+      message: scrubContactDetails(detail ?? reason),
+    });
+  }
+  function reject(reason: string, retry = false): never {
+    report(reason);
+    throw new AuditWebsiteFailure(retry, reason);
+  }
+  if (code === 'ECONNRESET')
+    reject('The website reset the connection before the page finished loading.', true);
+  if (code === 'EPROTO' || code.startsWith('ERR_TLS_'))
+    reject('The website could not establish a secure connection. Check its HTTPS settings.');
+  if (code.startsWith('HPE_'))
+    reject('The website returned an invalid HTTP response. Check the web server.');
+  if (
+    code === 'ERR_INVALID_URL' ||
+    /^(invalid url\b|only public HTTP\(S\) websites)/i.test(message)
+  )
+    reject('The website address is invalid. Save a public HTTP or HTTPS address.');
+  if (
+    code === 'ERR_TOO_MANY_REDIRECTS' ||
+    /redirect loop|too many redirects|remote redirect refused/i.test(message)
+  )
+    reject('The website redirects too many times. Save the final public address.');
+  if (status === 413 || /\btoo large\b/i.test(message))
+    reject('The website page is too large to read. Use a smaller company page.');
+  if (
+    status === 415 ||
+    /unsupported content[- ]type|does not serve a readable web page/i.test(message)
+  )
+    reject('The website returned an unsupported file type. Use an HTML or plain text page.');
+  if (error instanceof RobotsRefusal)
+    reject('The website blocks automated reading in robots.txt. Check it in a browser.');
+  if (code === 'CERT_HAS_EXPIRED') throw new AuditWebsiteFailure(false, expiredWebsiteCertificate);
+  if (error instanceof ShortWebsiteError) throw new AuditWebsiteFailure(false, error.message);
+  if (
+    code === 'ENOTFOUND' &&
+    (!failure.hostname || failure.hostname === new URL(lead.website).hostname)
+  )
+    return {
+      reason: "The website address does not exist any more. Find the company's current website.",
+      move: undefined,
+    };
   if (status === 403)
     throw new AuditWebsiteFailure(
       false,
@@ -149,14 +204,13 @@ function websiteFailure(error: unknown, website: string) {
     status === 408 ||
     status === 429 ||
     status >= 500 ||
-    /^(ETIMEDOUT|ESOCKETTIMEDOUT|EAI_AGAIN|ABORT_ERR|UND_ERR_CONNECT_TIMEOUT)$/.test(
-      failure?.code ?? '',
-    ) ||
+    /^(ETIMEDOUT|ESOCKETTIMEDOUT|EAI_AGAIN|ABORT_ERR|UND_ERR_CONNECT_TIMEOUT)$/.test(code) ||
     failure?.name === 'TimeoutError' ||
     failure?.name === 'AbortError' ||
-    /^(timeout|timed out|deadline reached)$/i.test(failure?.message ?? '')
+    /^(timeout|timed out|deadline reached)$/i.test(message)
   )
     throw new AuditWebsiteFailure(true, 'The website timed out or was temporarily unavailable.');
+  report(status ? 'HTTP ' + status : 'Unexpected website read failure');
   throw error;
 }
 
@@ -195,18 +249,24 @@ async function readAuditSite(
   const seen = new Set([guarded.startUrl.href, ...attempted].map(pageKey));
   const { pages } = await readSite(home, guarded.fetchPage, {
     limit: limits.pageLimit - 1 - attempted.length,
-    isAllowed: url => !seen.has(pageKey(url)) && guarded.isAllowed(url),
+    isAllowed: (url) => !seen.has(pageKey(url)) && guarded.isAllowed(url),
   });
   return { pages };
 }
 
 export async function collectAudit(db: DB, l: Company, transport: Transport = {}) {
+  try {
+    return await collectEvidence(db, l, transport);
+  } catch (error) {
+    return { ...websiteFailure(error, l), data: undefined };
+  }
+}
+
+async function collectEvidence(db: DB, l: Company, transport: Transport) {
   if (isDnaExampleWebsite(l.website) || isProfileSiteUrl(l.website))
     return { reason: 'Save the company’s own website.' };
   const limits = getDnaLimits(db);
-  const site = await readAuditSite(l, limits, transport).catch((error) =>
-    websiteFailure(error, l.website),
-  );
+  const site = await readAuditSite(l, limits, transport);
   if (!('pages' in site) || !site.pages) return { reason: site.reason, move: site.move };
   const { pages } = site;
   const screen = providerScreen(providerPrivacy(db, l));
@@ -265,6 +325,7 @@ export async function collectAudit(db: DB, l: Company, transport: Transport = {}
     title: source.title,
     url: safeWebsiteUrl(source.url),
     text: hide(source.text),
+    proofText: source.text,
   }));
   const answers = answersOf(db, l).map((a) => ({
     ...a,
@@ -283,6 +344,8 @@ export async function collectAudit(db: DB, l: Company, transport: Transport = {}
   }));
   const input: ReaderInput = {
     id: l.id,
+    name: l.name,
+    country: l.country,
     run: l.run,
     record: [
       'RECORD ' + l.id,
@@ -307,6 +370,44 @@ type Outcome = {
   move?: string;
   reading?: { data: Data; result: Result; models: Models };
 };
+
+// Store only the two verdicts, never the input, answers or individual address decisions.
+export function saveAuditReadings(
+  db: DB,
+  lead: Company,
+  checkId: number | null,
+  { result, models }: NonNullable<Outcome['reading']>,
+) {
+  const redact = contactRedactListForLead(db, lead.project_id, lead);
+  const screen = providerScreen(providerPrivacy(db, lead));
+  const clean = (value: string) => scrubContactDetails(screen(value), redact);
+  const insert = db.prepare(`INSERT INTO audit_readings(
+    project_id,lead_id,check_id,model,site_v,site_src,site_quote,country_v,country_src,
+    country_quote,country_actual,fix_json,emails_ok_count,emails_bad_count,why,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const stamp = now();
+  result.readings.forEach(({ site, country, fix, emails, why }, index) => {
+    insert.run(
+      lead.project_id,
+      lead.id,
+      checkId,
+      scrubContactDetails(models[index]),
+      site.v,
+      site.src,
+      clean(site.quote),
+      country.v,
+      country.src,
+      clean(country.quote),
+      clean(country.actual),
+      JSON.stringify({ name: clean(fix.name), country: clean(fix.country), city: clean(fix.city) }),
+      emails.ok.length,
+      emails.bad.length,
+      clean(why),
+      stamp,
+    );
+  });
+}
+
 type Journal = {
   models?: Models;
   added: number[];
@@ -435,13 +536,18 @@ export function applyAudit(db: DB, l: Company, outcome: Outcome) {
     if (!reason) {
       const recipients = result.recipients.filter((e) => provenAddress(db, l, e, stamp));
       const evidence = result.readings.flatMap((r, reader) =>
-        [r.site, r.country].map(({ src, quote }, i) => ({
-          model: models[reader],
-          field: i ? ('country' as const) : ('website' as const),
-          url: fresh[src - 1].url,
-          source_id: resolve(src, quote),
-          quote,
-        })),
+        (['site', 'country'] as const)
+          .filter((field) => r.proof[field])
+          .map((field) => {
+            const { src, quote } = r[field];
+            return {
+              model: models[reader],
+              field: field === 'site' ? ('website' as const) : field,
+              url: fresh[src - 1].url,
+              source_id: resolve(src, quote),
+              quote,
+            };
+          }),
       );
       const check = recordCompanyCheck(db, {
         ...base,
@@ -457,6 +563,7 @@ export function applyAudit(db: DB, l: Company, outcome: Outcome) {
   if (!reason && !outcome.reading?.result.site) throw Error('Missing reader pair');
   if (reason && outcome.reading) recordCompanyCheck(db, { ...base, result: 'unclear', reason });
   const after = activeCompany(db, p, id)!;
+  if (outcome.reading) saveAuditReadings(db, l, after.check_id, outcome.reading);
   db.prepare(
     `INSERT INTO audit_journal(project_id,lead_id,check_id,undo_json,version,created_at) VALUES(?,?,?,?,?,?)`,
   ).run(

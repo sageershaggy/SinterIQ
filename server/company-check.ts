@@ -1,3 +1,4 @@
+import type { AuditReading } from '../shared/types';
 import { normalizedName } from './company-check-schema';
 import { now, type DB } from './database';
 import { HttpError } from './validation';
@@ -42,6 +43,15 @@ export function auditRepairNote(db: DB, lead: Company) {
     JOIN audit_journal j ON j.project_id=l.project_id AND j.lead_id=l.id AND j.check_id=c.id
     WHERE l.project_id=? AND l.id=? AND c.result='unclear' AND c.method='reader'
     AND c.voided_at IS NULL AND j.undone_at IS NULL`).pluck().get(lead.project_id, lead.id) as string | undefined;
+}
+
+// Never present a previous pair as evidence for a newer decision or queue failure.
+export function auditReadings(db: DB, lead: Company) {
+  return db.prepare(`SELECT r.model,r.site_v,r.site_quote,r.country_v,r.country_quote,r.why
+    FROM leads l JOIN company_checks c ON c.project_id=l.project_id AND c.lead_id=l.id AND c.id=(${latest})
+    JOIN audit_readings r ON r.project_id=l.project_id AND r.lead_id=l.id AND r.check_id=c.id
+    WHERE l.project_id=? AND l.id=? AND c.method='reader' AND c.voided_at IS NULL
+      AND NOT EXISTS (${queueRepair}) ORDER BY r.rowid`).all(lead.project_id, lead.id) as AuditReading[];
 }
 
 // After erasure an old form, confirmation or website row cannot supply an unsaved address.

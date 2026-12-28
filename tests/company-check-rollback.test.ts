@@ -232,13 +232,15 @@ test('rollback hides withdrawals, stops repairs, permits the old export and resp
     conn.prepare<[], string>("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").pluck().all();
   const parked = new Set([
     'company_checks', 'address_confirmation_history', 'flow_kits', 'email_test_sends',
-    'audit_control', 'audit_queue', 'audit_journal', 'audit_changes',
+    'audit_control', 'audit_queue', 'audit_journal', 'audit_changes', 'audit_readings',
   ]);
   const oldTables = tables(db).filter(name => !parked.has(name));
   db.prepare("UPDATE audit_control SET project_id=?,at_once=3,running=1,owner='old' WHERE id=1").run(p);
   for (const lead of [kept, erased]) {
     db.prepare('INSERT INTO audit_queue(project_id,lead_id,priority,updated_at) VALUES(?,?,-1,1)').run(p, lead.id);
     db.prepare('INSERT OR IGNORE INTO audit_changes VALUES(?,?)').run(p, lead.id);
+    db.prepare(`INSERT INTO audit_readings VALUES(?,?,1,'model','own',1,'Company',
+      'unclear',0,'','','{}',1,0,'Review','now')`).run(p, lead.id);
     db.prepare(`INSERT INTO audit_journal(project_id,lead_id,check_id,undo_json,version,created_at)
       VALUES(?,?,1,?,'v1','now')`).run(p, lead.id, JSON.stringify({ email: lead.contact_email }));
     db.prepare(`INSERT INTO email_test_sends(account_id,project_id,lead_id,mailbox_id,draft_hash,started_at,addresses_json)
@@ -312,7 +314,7 @@ test('rollback hides withdrawals, stops repairs, permits the old export and resp
   assert.equal(upgraded.prepare("SELECT 1 FROM meta WHERE key GLOB 'company_rollback*'").get(), undefined);
   assert.deepEqual(upgraded.prepare('SELECT project_id,at_once,running,owner FROM audit_control WHERE id=1').get(),
     { project_id: p, at_once: 3, running: 0, owner: '' });
-  for (const table of ['audit_queue', 'audit_changes', 'audit_journal', 'email_test_sends']) {
+  for (const table of ['audit_queue', 'audit_changes', 'audit_journal', 'audit_readings', 'email_test_sends']) {
     assert.deepEqual(upgraded.prepare(`SELECT lead_id FROM ${table} WHERE project_id=?`).pluck().all(p), [kept.id]);
   }
   assert.deepEqual(upgraded.prepare('SELECT lead_id,script_json,share_hash FROM flow_kits WHERE project_id=?').all(p),

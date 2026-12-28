@@ -1,4 +1,4 @@
-import { auditRepairNote, currentCheck, identityVersion } from './company-check';
+import { auditReadings, auditRepairNote, currentCheck, identityVersion } from './company-check';
 import { checkByPerson } from './record-company-check';
 import { retryChecks, ProviderBusy } from './provider-retry';
 import { canRunAgain } from './agy';
@@ -2851,12 +2851,14 @@ export function createApp(options: {
       'detail',
     );
     const check = currentCheck(db, lead);
-    const repair = (req.viewAs ?? req.user).role === 'sales' ? undefined : auditRepairNote(db, lead);
+    const canReview = seesHiddenContacts(req);
+    const repair = canReview ? auditRepairNote(db, lead) : undefined;
     const detail = {
       ...lead,
       ...history,
       company_check: {
         ...check,
+        ...(canReview && check.method === 'reader' && { readings: auditReadings(db, lead) }),
         ...(lead.contact_locked && { recipients: [], evidence: [] }),
         reason: repair ?? (lead.contact_locked && !check.checked ? 'Review required.' : check.reason),
       },

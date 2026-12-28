@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { DNA_MAX_ANSWER_LEN, DNA_NOT_FOUND } from '../shared/dna';
 import { reportsCapture } from './capture-rule';
+import { sameCountry } from './country-proof.mjs';
 import { quoteMatchesSource } from './dna-proof';
 import { scrubContactDetails } from './dna-sources';
+import { readerProvesField } from './reader-proof';
 
 // read/brief.md, adapted from lists of files to one independent request per company.
 export const auditPrompt = `Is everything IMT says about this company true?
@@ -34,9 +36,12 @@ export type Answer = {
 };
 export type ReaderInput = {
   id: number;
+  // Local validation only. readerText sends the screened record and page text.
+  name: string;
+  country: string;
   record: string;
   run: number | null;
-  pages: { id: number; url: string; title: string; text: string }[];
+  pages: { id: number; url: string; title: string; text: string; proofText?: string }[];
   emails: { email: string; source_url: string }[];
   answers: Answer[];
 };
@@ -149,8 +154,18 @@ const forbidden = (s: string) =>
   reportsCapture(s) ||
   /—|\[\.\.\.\]|\b(?:template|filler|placeholder|lorem ipsum)\b/i.test(s) ||
   scrubContactDetails(s) !== s;
+export class InvalidReading extends Error {}
+
 export function verifyReader(input: ReaderInput, raw: unknown) {
-  const line = form(input).parse(raw);
+  const parsed = form(input).safeParse(raw);
+  // Zod's full message can contain arbitrary keys and values from the reply.
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new InvalidReading(
+      'Invalid reply format (' + issue.code + ' in ' + String(issue.path[0] ?? 'record') + ')',
+    );
+  }
+  const line = parsed.data;
   function requireProof(src: number, quote: string, required = true) {
     if (!required && !quote && !src) return;
     if (
@@ -158,12 +173,13 @@ export function verifyReader(input: ReaderInput, raw: unknown) {
       !visible(input, { source_id: src, quote }) ||
       quote.includes('[...]')
     )
-      throw Error('Invalid audit quote');
+      throw new InvalidReading('Invalid audit quote');
   }
   const { site, country, emails } = line;
   requireProof(site.src, site.quote, ['own', 'related'].includes(site.v));
   requireProof(country.src, country.quote, country.v === 'yes');
-  if (country.v === 'no' && !country.actual.trim()) throw Error('Missing actual country');
+  if (country.v === 'no' && !country.actual.trim())
+    throw new InvalidReading('Missing actual country');
   const known = new Set(input.emails.map((e) => lower(e.email)));
   const judged = [...emails.ok, ...emails.bad.map((b) => b[0])].map(lower);
   if (
@@ -171,7 +187,7 @@ export function verifyReader(input: ReaderInput, raw: unknown) {
     judged.some((e) => !known.delete(e)) ||
     emails.bad.some((b) => !b[1].trim())
   )
-    throw Error('Invalid address decision');
+    throw new InvalidReading('Invalid address decision');
   for (const a of input.answers) {
     const v = line.dna[a.question_key];
     if (v === 'ok') {
@@ -181,20 +197,70 @@ export function verifyReader(input: ReaderInput, raw: unknown) {
         !forbidden(a.answer) &&
         (!a.answer.trim() || !a.evidence.length || a.evidence.some((q) => !visible(input, q)))
       )
-        throw Error('Unsupported kept answer');
+        throw new InvalidReading('Unsupported kept answer');
     } else if (v.found) {
       if (!v.answer.trim() || forbidden(v.answer) || !v.evidence.length)
-        throw Error('Invalid replacement');
+        throw new InvalidReading('Invalid replacement');
       for (const q of v.evidence) requireProof(q.source_id, q.quote);
-    } else if (v.answer || v.evidence.length) throw Error('Invalid removal');
+    } else if (v.answer || v.evidence.length) throw new InvalidReading('Invalid removal');
   }
-  return line;
+  // Keep the verdict even when its quote alone cannot support a check. The
+  // other independent reader may have cited a better sentence for that field.
+  function proves(field: 'website' | 'country', citation: typeof site | typeof country) {
+    const page = input.pages.find((p) => p.id === citation.src);
+    return (
+      !!page && readerProvesField(input, field, citation.quote.trim(), page.proofText ?? page.text)
+    );
+  }
+  return {
+    ...line,
+    proof: {
+      site: site.v === 'own' && proves('website', site),
+      country: country.v === 'yes' && proves('country', country),
+    },
+  };
+}
+
+// Only compare proposed edits here. Never simplify the name used for website proof.
+function nameParts(name: string) {
+  const words =
+    name
+      .toLowerCase()
+      .replace(/&/g, ' and ')
+      .replace(/\bl[.\s]+l[.\s]+c\b/g, 'llc')
+      .replace(/\bw[.\s]+l[.\s]+l\b/g, 'wll')
+      .replace(/\bfz[\s-]+llc\b/g, 'fzllc')
+      .match(/[\p{L}\p{M}\p{N}]+/gu)
+      ?.filter((word) => word !== 'the') ?? [];
+  while (
+    words.length > 1 &&
+    /^(llc|fze|fzllc|fzco|wll|est|establishment|co|company|ltd|limited|pjsc|psc)$/.test(
+      words.at(-1)!,
+    )
+  )
+    words.pop();
+  return words;
+}
+
+function sameName(saved: string, proposed: string) {
+  const a = nameParts(saved),
+    b = nameParts(proposed);
+  if (!a.length || !b.length) return false;
+  const appended = (words: string[]) =>
+    /^(group|trading)$/.test(words.at(-1)!) && words.slice(0, -1).join('');
+  return a.join('') === b.join('') || appended(a) === b.join('') || appended(b) === a.join('');
 }
 
 type Reading = ReturnType<typeof verifyReader>;
 export function combineReaders(input: ReaderInput, a: Reading, b: Reading) {
-  const site = a.site.v === 'own' && b.site.v === 'own';
-  const country = a.country.v === 'yes' && b.country.v === 'yes';
+  const site = a.site.v === 'own' && b.site.v === 'own' && (a.proof.site || b.proof.site);
+  const country =
+    a.country.v === 'yes' && b.country.v === 'yes' && (a.proof.country || b.proof.country);
+  const changed = [a, b].some(
+    ({ fix }) =>
+      (fix.name.trim() && !sameName(input.name, fix.name)) ||
+      (fix.country.trim() && !sameCountry(input.country, fix.country)),
+  );
   const accepted = new Set(b.emails.ok.map(lower));
   const recipients = a.emails.ok.map(lower).filter((e) => accepted.has(e));
   const answers = input.answers.map((old) => {
@@ -212,7 +278,7 @@ export function combineReaders(input: ReaderInput, a: Reading, b: Reading) {
       : 'Confirm that this website belongs to the company.'
     : !country
       ? 'Confirm an office in the saved country.'
-      : [a, b].some((r) => r.fix.name.trim() || r.fix.country.trim())
+      : changed
         ? 'Check the company name and country against the website.'
         : !recipients.length
           ? 'No website email address was accepted by both readers.'

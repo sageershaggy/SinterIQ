@@ -27,6 +27,7 @@ import {
 } from './worker-pool';
 import {
   auditPrompt,
+  InvalidReading,
   readerSchema,
   readerText,
   verifyReader,
@@ -189,15 +190,19 @@ export async function askReaders(
     actor: 'Data audit',
   });
   type Family = 'sonnet' | 'opus' | 'codex';
-  async function read(previous?: Family, deadline = Infinity) {
+  type Retry = { worker: string; reason: string };
+  async function attempt(previous?: Family, deadline = Infinity, retry?: Retry) {
     if (!live() || !unchanged()) throw new AuditWait();
     const workers = await refreshReaders(db);
     if (!live() || !unchanged()) throw new AuditWait();
-    if (Date.now() >= deadline) throw new AuditWait('No free worker for the second reader');
+    if (Date.now() >= deadline)
+      throw new AuditWait(
+        retry ? 'Waiting for reader correction' : 'No free worker for the second reader',
+      );
     const reasons = new Set<string>();
     // Every Codex bridge represents the same reader. agy and Claude can each run either Claude model.
-    const available = freeReaders(db, projectId, workers, undefined, reasons).filter(
-      (key) => previous !== 'codex' || kindOf(key) !== 'codex',
+    const available = freeReaders(db, projectId, workers, undefined, reasons).filter((key) =>
+      retry ? key === retry.worker : previous !== 'codex' || kindOf(key) !== 'codex',
     );
     const key = take(db, available, true);
     if (!key && previous === 'codex') reasons.add('Waiting for Sonnet or Opus');
@@ -214,10 +219,13 @@ export async function askReaders(
     token.engine = kindOf(key);
     token.worker = key;
     try {
-      if (previous) waiting('');
+      if (previous || retry) waiting('');
       const config = projectConfig(db, secrets, 'dna', projectId, 'dna', token);
       if (config.provider !== 'agy') throw new AuditWait();
-      const raw = await generate(config, auditPrompt, fields, {
+      const prompt = retry
+        ? auditPrompt + '\n\nYour last reply was rejected: ' + retry.reason + '. Fix it.'
+        : auditPrompt;
+      const raw = await generate(config, prompt, fields, {
         op: 'dna',
         bridgeOp: `audit_${family}`,
         answerSchema,
@@ -229,7 +237,12 @@ export async function askReaders(
           : model === 'agy/claude-' + family || model === 'agy/claude-' + family + '-5-5';
       if (!expected || family === previous)
         unavailable('Unexpected audit model. Check access to ' + name + '.');
-      return { reading: verifyReader(input, raw), family, model };
+      try {
+        return { reading: verifyReader(input, raw), family, model };
+      } catch (error) {
+        if (retry || !(error instanceof InvalidReading)) throw error;
+        return { retry: { worker: key, reason: error.message } };
+      }
     } catch (e) {
       if (e instanceof AuditModelUnavailable)
         unavailable('Cannot run ' + name + '. Check model access.');
@@ -246,22 +259,30 @@ export async function askReaders(
       releaseAudit(db, key);
     }
   }
-  // One slot is enough. Release it and compete for a new bulk lease between blind readings.
-  const first = await read();
-  const deadline = Date.now() + readerWait.maxMs;
-  for (;;) {
-    try {
-      const second = await read(first.family, deadline);
-      return {
-        readings: [first.reading, second.reading],
-        models: [first.model, second.model],
-      } as const;
-    } catch (error) {
-      if (!(error instanceof NoCapacity) || !live() || !unchanged()) throw error;
-      const left = deadline - Date.now();
-      if (left <= 0) throw error;
-      waiting('Second reader · ' + error.message);
-      await sleep(Math.min(left, readerWait.pollMs));
+  // Release and recheck capacity, settings and company state even for a correction.
+  async function read(previous?: Family) {
+    let retry: Retry | undefined;
+    let deadline = previous ? Date.now() + readerWait.maxMs : Infinity;
+    for (;;) {
+      try {
+        const result = await attempt(previous, deadline, retry);
+        if (!result.retry) return result;
+        retry = result.retry;
+        deadline = Date.now() + readerWait.maxMs;
+      } catch (error) {
+        if (!(error instanceof NoCapacity) || !Number.isFinite(deadline) || !live() || !unchanged())
+          throw error;
+        const left = deadline - Date.now();
+        if (left <= 0) throw error;
+        waiting((retry ? 'Reader correction · ' : 'Second reader · ') + error.message);
+        await sleep(Math.min(left, readerWait.pollMs));
+      }
     }
   }
+  const first = await read();
+  const second = await read(first.family);
+  return {
+    readings: [first.reading, second.reading],
+    models: [first.model, second.model],
+  } as const;
 }

@@ -168,6 +168,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   audit_queue: 'Data audit work in progress',
   audit_changes: 'Pending audit repair notifications',
   audit_journal: 'Private data audit rollback records',
+  audit_readings: 'Private data audit reader verdicts',
   workspace_apollo_contacts: 'Unscoped Apollo index. Matched contacts are exported with their company in lead_contacts.csv.',
   address_confirmation_history: 'Retired personal address evidence',
   confirmed_address_queue: 'Companies awaiting an address check',

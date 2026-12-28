@@ -3,7 +3,17 @@ import { useState, type FormEvent } from 'react';
 import type { Lead } from '../shared/types';
 import { api, json } from './api';
 import { Alert } from './ui';
-import { ActionWithTip, TipButton } from './ui/InfoTip';
+import { ActionWithTip, InfoTip, TipButton } from './ui/InfoTip';
+
+const siteVerdict = {
+  own: 'Company’s own website',
+  related: 'Related company',
+  other: 'Different company',
+  hacked: 'Possible hacking',
+  parked: 'Parked domain',
+  unreadable: 'Unreadable',
+  unclear: 'Unclear',
+};
 
 export function CompanyCheckNotice({ lead, onOpen }: { lead: Lead; onOpen: () => void }) {
   if (lead.stage !== 'QUALIFIED' || lead.company_check?.checked !== false) return null;
@@ -81,7 +91,9 @@ export function CompanyCheck({
     <details className="stack">
       <summary>
         {check.checked && check.checked_at
-          ? 'Checked on ' + new Date(check.checked_at).toLocaleDateString() + (check.reason ? ' · ' + check.reason : '')
+          ? 'Checked on ' +
+            new Date(check.checked_at).toLocaleDateString() +
+            (check.reason ? ' · ' + check.reason : '')
           : 'Not checked: ' + check.reason}
       </summary>
       {check.checked_at && (
@@ -89,6 +101,30 @@ export function CompanyCheck({
           {check.method === 'reader' ? 'Reader' : check.checked_by || 'Team member'} ·{' '}
           {new Date(check.checked_at).toLocaleString()}
         </p>
+      )}
+      {!lead.contact_locked && !!check.readings?.length && (
+        <section className="stack">
+          <div>
+            <strong>Reader verdicts</strong>{' '}
+            <InfoTip id="companies.audit_readings" label="How reader verdicts work" />
+          </div>
+          {check.readings.map((reading, index) => (
+            <div key={reading.model}>
+              <strong>
+                Reader {index + 1} · {reading.model}
+              </strong>
+              <p>
+                Website · {siteVerdict[reading.site_v]}
+                {reading.site_quote && <> — “{reading.site_quote}”</>}
+              </p>
+              <p>
+                Office in the saved country · {reading.country_v}
+                {reading.country_quote && <> — “{reading.country_quote}”</>}
+              </p>
+              {reading.why && <p>{reading.why}</p>}
+            </div>
+          ))}
+        </section>
       )}
       {evidence.map((item, index) => (
         <p key={index}>
@@ -106,9 +142,7 @@ export function CompanyCheck({
           <br />“{item.quote}”
         </p>
       ))}
-      {recipients.length > 0 && (
-        <p>Confirmed at this check · {recipients.join(', ')}</p>
-      )}
+      {recipients.length > 0 && <p>Confirmed at this check · {recipients.join(', ')}</p>}
       {writable &&
         !lead.contact_locked &&
         (!lead.website || !lead.country ? (

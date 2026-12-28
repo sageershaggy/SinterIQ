@@ -51,6 +51,7 @@ function rollback(db, apply) {
     DROP TRIGGER IF EXISTS audit_change_country;
     DROP TRIGGER IF EXISTS audit_change_address;
     DROP TRIGGER IF EXISTS audit_journal_erased;
+    DROP TRIGGER IF EXISTS audit_readings_erased;
   `);
   if (hasTable('audit_control')) {
     // Keep the Manager's choices, never an active lease or an obsolete queue cursor.
@@ -59,7 +60,7 @@ function rollback(db, apply) {
       FROM audit_control WHERE id=1;
       DROP TABLE audit_control;`);
   }
-  for (const table of ['audit_queue', 'audit_journal', 'audit_changes', 'email_test_sends']) {
+  for (const table of ['audit_queue', 'audit_journal', 'audit_changes', 'audit_readings', 'email_test_sends']) {
     if (hasTable(table)) tables.push(table);
   }
 

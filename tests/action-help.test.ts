@@ -54,6 +54,10 @@ test('company check shows a collapsed date or reason and limits evidence and act
           checked_by: 'Manager',
           method: 'person',
           recipients: ['desk@workshop.example'],
+          readings: [{
+            model: 'Reader', site_v: 'own', site_quote: 'Example Workshop',
+            country_v: 'yes', country_quote: 'Our office in France', why: 'Reader explanation',
+          }],
           evidence: [
             { field: 'website', url: 'https://workshop.example', quote: 'Private quote', date: '2026-12-20' },
           ],
@@ -67,10 +71,11 @@ test('company check shows a collapsed date or reason and limits evidence and act
   assert.match(manager, /Record company check/);
   assert.match(manager, /I checked the latest DNA/);
   assert.match(manager, /Private quote/);
+  assert.match(manager, /Reader explanation/);
   assert.match(manager, /desk@workshop/);
   assert.match(render(true, false, false), /Not checked: No company check yet/);
   assert.doesNotMatch(render(false, false, true), /<form/);
-  assert.doesNotMatch(render(false, true, true), /<form|Private quote|desk@workshop/);
+  assert.doesNotMatch(render(false, true, true), /<form|Private quote|desk@workshop|Reader explanation/);
 });
 
 function walkSourceFiles(dir: string): string[] {
