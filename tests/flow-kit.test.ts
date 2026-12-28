@@ -230,7 +230,16 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       prompt.system,
       /Aim for 12 words for the opening, 14 for staff and 15 for narration\./,
     );
-    if (type === 6) assert.match(prompt.system, /Reject joined labels and repeated claims\./);
+    if (type === 5)
+      assert.match(prompt.system, /Carry the buyer’s constraint into NEXT and the spoken check\./);
+    if (type === 6) {
+      assert.match(prompt.system, /Reject joined labels and repeated claims\./);
+      assert.match(prompt.system, /Name the lookup precisely\./);
+    }
+    if (type === 7) {
+      assert.match(prompt.system, /Show four or five tasks already handled for that same case\./);
+      assert.doesNotMatch(prompt.system, /Supply four or five different handled tasks/);
+    }
     if (type === 8) assert.match(prompt.system, /Name the quoted project work in one board task/);
     assert.ok(
       prompt.system.includes(
@@ -270,7 +279,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.match(prompt.system, /Quote the specific service in basis\./);
       assert.ok(
         prompt.system.includes(
-          'Name the quoted service and what the buyer already has. Choose one supported question below for what’s missing. Prefer the site’s intake list, then its form fields. Ask about timing or group size only when it changes the check.',
+          'Name the quoted service and what the buyer already has. Choose one supported question below for what’s missing. Start with the specific reason for the enquiry. Ask for a time only if it changes which option staff will check. Leave basis empty if none of the supported questions fits the site’s instructions. Prefer the site’s intake list, then its form fields. Ask about timing or group size only when it changes the check.',
         ),
       );
       assert.doesNotMatch(prompt.system, /For timing ask/);
@@ -1131,7 +1140,7 @@ async function checkNumberRequests(
   mask: (s: string) => string,
   maskedInstruction: string | null = mask(excerpt),
 ) {
-  assert.ok(page.includes(excerpt));
+  assert.ok(page.replace(/\s+/g, ' ').includes(excerpt.replace(/\s+/g, ' ')));
   for (const phone of ['', saved]) {
     for (const quote of ['', excerpt]) {
       const { calls, payloads, site, script, input } = await run(
@@ -1139,8 +1148,14 @@ async function checkNumberRequests(
         clearSite,
         4,
         quote,
-        (_, lead) => {
+        (db, lead) => {
           lead.company_phone = phone;
+          // seedFlowCompany copies every quote to a synthetic page. Verify
+          // this excerpt against the actual notice, with its original layout.
+          if (quote)
+            db.prepare(
+              "UPDATE dna_sources SET text=replace(text, ?, '') WHERE project_id=? AND lead_id=? AND content_hash='fixture'",
+            ).run(quote, lead.project_id, lead.id);
         },
         '',
       );
@@ -1240,6 +1255,149 @@ test('round 24 screens mobiles beside headings and the Jio IVR instruction in ev
       (s) => s.replace(digits, '[phone]').replace(/\s+/g, ' '),
     );
   }
+});
+
+test('round 27 screens department rows in the page, writer and both reviews', async (t) => {
+  const run = noticeReview(t);
+  const reception =
+    '<tr><td>Reception</td><td>0</td><td>Here to help 24 hours, 7 days a week</td></tr>';
+  const housekeeping = '<tr><td>Housekeeping</td><td>0</td><td>Guest room requests</td></tr>';
+  for (const [html, excerpt] of [
+    ['<table>' + reception + '</table>', 'Reception 0 Here to help 24 hours, 7 days a week'],
+    [
+      '<h2>Who To Call</h2><table>' + reception + housekeeping + '</table>',
+      'Housekeeping 0 Guest room requests',
+    ],
+  ]) {
+    await checkNumberRequests(
+      run,
+      evidenceText(html),
+      excerpt,
+      '0',
+      true,
+      /\b(?:Reception|Housekeeping)\s+0\b/i,
+      (s) => s.replace(/\b0\b/g, '[phone]').replace(/\s+/g, ' '),
+    );
+  }
+});
+
+test('round 27 screens both forms of letter numbers before the writer and reviews', async (t) => {
+  const run = noticeReview(t);
+  for (const [excerpt, label, digits] of [
+    ['After Hours: 13SICK (13 74 25)', '13SICK', '13 74 25'],
+    ['13 HEALTH 13 43 25 84', '13 HEALTH', '13 43 25 84'],
+  ]) {
+    await checkNumberRequests(
+      run,
+      evidenceText('<p>' + excerpt + '</p>'),
+      excerpt,
+      digits.replaceAll(' ', ''),
+      true,
+      /SICK|HEALTH|\b13\b|74 25|43 25 84/i,
+      (s) => s.replace(label, '[phone]').replace(digits, '[phone]'),
+    );
+  }
+});
+
+test('round 27 keeps the page mask when a quote omits the dialling context', async (t) => {
+  const run = noticeReview(t);
+  await checkNumberRequests(
+    run,
+    evidenceText('<h2>Extensions</h2><ul><li>Flowers 8</li><li>Pool 9</li></ul>'),
+    'Flowers 8 Pool 9',
+    '9',
+    true,
+    /Pool 9|Flowers 8/,
+    (s) => s.replace(/[89]/g, '[phone]').replace(/\s+/g, ' '),
+    null,
+  );
+  await checkNumberRequests(
+    run,
+    'After Hours: 13SICK (13 74 25)',
+    'After Hours: 13SICK',
+    '137425',
+    true,
+    /SICK|74 25/,
+    (s) => s.replace('13SICK', '[phone]').replace('13 74 25', '[phone]'),
+    null,
+  );
+});
+
+test('round 27 screens listings in all three dispatched requests', async (t) => {
+  const run = noticeReview(t);
+  for (const [excerpt, label, phone] of [
+    ['Front desk 555 Assistance', '555', '555'],
+    ['Call anytime 13 HEALTH', '13 HEALTH', '13432584'],
+  ]) {
+    await checkNumberRequests(run, excerpt, excerpt, phone, false, /555|HEALTH|\b13\b/, (s) =>
+      s.replace(label, '[phone]'),
+    );
+  }
+});
+
+test('round 27 recognises directory rows and keeps counts, hours and brand prose', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const service of [
+    'RECEPTION',
+    'Housekeeping',
+    'concierge',
+    'Room service',
+    'Front desk',
+    'Security',
+    'Maintenance',
+    'Spa',
+    'Restaurant',
+    'Duty Manager',
+    'Guest Services',
+    'Switchboard',
+  ]) {
+    for (const number of ['0', '9', '13', '555', '2026']) {
+      const row = service + ' | ' + number + ' | Here to help 24 hours, 7 days a week';
+      assert.equal(maskDetails(row, screen), row.replace(number, '[phone]'), row);
+    }
+  }
+  for (const heading of ['Who To Call', 'USEFUL NUMBERS', 'Directory', 'Extensions', 'Dial']) {
+    const page = heading + '\nDepartment Number\nPool 9\nFlowers 12\nBakery 1';
+    assert.equal(
+      maskDetails(page, screen),
+      heading + ' Department Number Pool [phone] Flowers [phone] Bakery [phone]',
+    );
+  }
+  for (const [text, expected] of [
+    ['Reception 0 24 hours, 7 days a week', 'Reception [phone] 24 hours, 7 days a week'],
+    ['Spa 8 Restaurant 12', 'Spa [phone] Restaurant [phone]'],
+    ['Reception 8 Reservations 3', 'Reception [phone] Reservations [phone]'],
+    ['Useful numbers\nHospital 13 HEALTH', 'Useful numbers Hospital [phone]'],
+    ['13SICK, 13 74 25', '[phone], [phone]'],
+    ['Directory\nHousekeeping 13 rooms', 'Directory Housekeeping 13 rooms'],
+    ['13 43 25 84 | 13 HEALTH', '[phone] | [phone]'],
+    ['13 74 25 (13SICK)', '[phone] ([phone])'],
+    ['13health: 13-43-25-84', '[phone]: [phone]'],
+    ['1300-flowers 1300 3569', '[phone] [phone]'],
+    ['1800-FLOWERS 13 74', '[phone] [phone]'],
+    ['800flowers (13 74 25)', '[phone] ([phone])'],
+    ['13 HEALTH (helpline)', '[phone] (helpline)'],
+    ['Call 13HOMEDOCTOR', 'Call [phone]'],
+    ['Please call 1300-INSURANCE', 'Please call [phone]'],
+  ])
+    assert.equal(maskDetails(text, screen), expected, text);
+  for (const text of [
+    'Reception 24 hours, 7 days a week',
+    'Housekeeping 13 rooms',
+    'Spa 15 minutes',
+    'Restaurant 120 seats',
+    'Room service 24/7',
+    'Front desk 9:30',
+    'Spa 800 clients',
+    '13SICK operates across Australia.',
+    'Learn about 13 HEALTH.',
+    'We work with 13 MAXI.',
+    '800FLOWERS delivers gifts.',
+    '1300 FLOWERS offers delivery.',
+    '1300-FLOWERS delivers locally.',
+    'We work with 1800-FLOWERS.',
+  ])
+    assert.equal(maskDetails(text, screen), text, text);
 });
 
 test('round 26 screens reception extensions on the page and in quoted instructions', async (t) => {

@@ -34,10 +34,12 @@ const hoursEnd = new RegExp(
   'i',
 );
 
-function counted(number: string, after: string) {
+function counted(number: string, after: string, directory: boolean) {
   if (!/^[1-9]\d{0,3}$/.test(number)) return false;
   const word = /^ (\p{L}+)/u.exec(after)?.[1];
   if (!word || nonCountWord.test(word)) return false;
+  // In a flattened directory the next label can itself be plural.
+  if (directory && department.test(word) && /^ \p{L}+ \d/u.test(after)) return false;
   return /^(?:hrs?|hours?)$/i.test(word) || countWord.test(word);
 }
 
@@ -68,13 +70,14 @@ function protectedShortNumber(number: string, before: string, after: string, dat
 const prefix = /(?:8000?|600|9200|1300|1800)/.source;
 const join = /(?: ?\p{Pd})? ?/u.source;
 const group = /(?:\(\d+\)|\d+)/.source;
-const brandWord = String.raw`(?!(?<= )(?:AM|PM|HRS?|HOURS?|AND|OR|FOR|ONLY|TO|ON|AT|FROM|IN|IS|WITH|VIA|BY|THEN|IF|WHEN|WHILE|${currencies})\b)([A-Z]{2,8})`;
+const brandWord = String.raw`(?!(?<= )(?:AM|PM|HRS?|HOURS?|AND|OR|FOR|ONLY|TO|ON|AT|FROM|IN|IS|WITH|VIA|BY|THEN|IF|WHEN|WHILE|${currencies})\b)([A-Z]{2,})`;
 const notClock = /(?!\(?\d{1,2}(?::| ?[ap]\.?m\b| o['’]clock\b))/.source;
+const pairedDigits = /\d{2,4}[\s.\p{Pd}]+\d{2,4}/u.source;
 // Australian listings often repeat the whole number after the name.
 // Leave those digits together for the numeric scan ("13 MAXI 13 6294").
 const brand = new RegExp(
   String.raw`(?<![\p{L}\d]|\d:)(?:tel:)?(?:\+\d{3}${join})?(?:13${join}${brandWord}|` +
-    String.raw`${prefix}${join}(?:${group}${join})?${brandWord}(?:${join}${notClock}${group})?)(?![\p{L}\d])`,
+    String.raw`${prefix}${join}(?:${group}${join})?${brandWord}(?:${join}${notClock}(?!${pairedDigits})${group})?)(?![\p{L}\d])`,
   'giu',
 );
 const wholeBrand = new RegExp('^' + brand.source + '$', 'iu');
@@ -107,6 +110,32 @@ const addressed =
   /\b(?:contact|call|ring|phone|dial)(?:\s[\p{L}'’-]+){0,3}\s(?:on|at|via|by)[\s:#(-]+/iu;
 const destinationCue = new RegExp(addressed.source + '$', 'iu');
 const dialCue = new RegExp(dialInstruction.source + '|' + addressed.source + '(?=\\d)', 'iu');
+
+// A quoted row may have lost both its heading and the cell separators.
+const department =
+  /\b(?:reception|house[ -]?keeping|concierge|room[ -]service|front[ -](?:desk|office)|security|maintenance|spa|restaurant|duty[ -]manager|guest[ -](?:services?|relations)|operator|switchboard|reservations?|laundry|porter|bell[ -]desk|bar|in[ -]room dining|emergency|help[ -]?desk|engineering|transport|valet)\b/i;
+const directoryHeading = /\b(?:who to call|useful numbers|directory|extensions|dial)\b/i;
+
+// A row can contain several sentences. Carry the heading through column
+// headers and numbered rows, stopping at the next unrelated text block.
+function directoryReader(text: string) {
+  const rows = text.matchAll(/[^\n]+/g);
+  let end = 0;
+  let heading = -1;
+  let label = -1;
+  return (at: number) => {
+    while (at >= end) {
+      const { index, 0: row } = rows.next().value!;
+      end = index + row.length;
+      const title = row.search(directoryHeading);
+      if (title >= 0) heading = index + title;
+      else if (!/\d|\b(?:department|service|number|ext)\b/i.test(row)) heading = -1;
+      const start = row.search(department);
+      label = start < 0 ? -1 : index + start;
+    }
+    return (heading >= 0 && at > heading) || (label >= 0 && at > label);
+  };
+}
 
 function contactClause(value: string) {
   if (contact.test(value) || numbered.test(value)) return true;
@@ -354,43 +383,83 @@ function phoneEnd(text: string, at: number, stop: number, dial: boolean) {
 
 // A compact name like "13CABS" also appears in ordinary company prose.
 // Look on both sides of the label, including across table cells and rows.
+const digitsBefore = new RegExp(
+  String.raw`(?:\d{3,}|${pairedDigits})[\s\p{Pd}()|/:,;•]*(?:or )?$`,
+  'iu',
+);
+const digitsAfter = new RegExp(
+  String.raw`^[\s\p{Pd}(|/:,;•]*(?:or )?(?:\d{4}|${pairedDigits})`,
+  'iu',
+);
 function vanityContext(text: string, start: number, label: string) {
   const before = text.slice(Math.max(0, start - 120), start);
   const after = text.slice(start + label.length, start + label.length + 32);
+  const quantity = /^(\d+)( \p{L}+)$/u.exec(label);
   return (
     /^tel:/i.test(label) ||
     phoneLabel.test(before) ||
+    (directoryHeading.test(before) && !(quantity && counted(quantity[1], quantity[2], true))) ||
     destinationCue.test(before) ||
-    /\b(?:phone|telephone|booking|contact) (?:numbers?|listings?|directory|bookings?)\b[^.!?;]*$/i.test(before) ||
-    (/\b(?:call|dial|ring|phone)\w*\b[^.!?;\n]*$/i.test(before) && !label.includes(' ')) ||
-    /^[\s(|:/-]+(?:call|dial|ring|phone|tel)\b/i.test(after) ||
-    /\d{3,}[\s\p{Pd}()|/]*(?:or )?$/iu.test(before) ||
-    /^[\s\p{Pd}(|/]*(?:or )?(?:13[ -]?)?\d{4}/iu.test(after)
+    /\b(?:phone|telephone|booking|contact) (?:numbers?|listings?|directory|bookings?)\b[^.!?;]*$/i.test(
+      before,
+    ) ||
+    /\b(?:call|dial|ring|phone|telephone|hotline|helpline)\w*\b[^.!?;\n]*$/i.test(before) ||
+    /^[\s(|:/-]+(?:call|dial|ring|phone|telephone|tel|contact|hotline|helpline|number)\b/i.test(
+      after,
+    ) ||
+    digitsBefore.test(before) ||
+    digitsAfter.test(after)
   );
 }
 
 // Keep offsets and prose boundaries intact. Otherwise the short groups
 // could join an adjacent reference such as F24 or L24 in the numeric scan.
-function separateBrands(text: string, collect: (label: string, start: number) => void) {
+function separateBrands(
+  text: string,
+  collect: (label: string, start: number) => void,
+  known?: ReadonlySet<string>,
+) {
   const read = clauseReader(text);
   return text.replace(brand, (label, shortWord: string, longWord: string, start: number) => {
     const { clause, instruction } = read(start);
     const word = shortWord ?? longWord;
     const capitals = word === word.toUpperCase();
-    if (label.includes(' ' + word) && (timeWords.test(word) || (!capitals && contact.test(word))))
+    const context = vanityContext(text, start, label);
+    // In "800 55 customers" the two groups already form the number.
+    if (!capitals && /^\d+ \d+ /.test(label) && countWord.test(word)) return label;
+    if (
+      label.includes(' ' + word) &&
+      (timeWords.test(word) ||
+        durationUnit.test(' ' + word) ||
+        (!capitals && contact.test(word) && !(context && label.endsWith(word))))
+    )
       return label;
+    // A brand can be the subject or object of a sentence. Keep its prefix
+    // out of the numeric scan unless it is itself a saved phone number.
+    const end = start + label.length;
+    if (
+      !context &&
+      known &&
+      /^(?:1300|1800|800|13)(?!\d)/.test(label) &&
+      label.endsWith(word) &&
+      !known.has(digitsOnly(label)) &&
+      (/^ (?:is|was|has|offers|provides|delivers|operates|serves|runs|sells|works)\b/i.test(
+        text.slice(end, end + 16),
+      ) ||
+        /\b(?:with|by|from|at|about|of|for) $/i.test(text.slice(Math.max(0, start - 8), start)))
+    )
+      return 'X'.repeat(label.length);
     if (shortWord) {
       // A separated four-letter code can be the entire quoted listing.
       if (/^13 (?:now|today|please)$/i.test(label)) return label;
-      if (!/^13[ \p{Pd}]+[A-Z]{4}$/u.test(label) && !vanityContext(text, start, label))
-        return label;
+      if (!/^13[ \p{Pd}]+[A-Z]{4}$/u.test(label) && !context) return label;
     } else if (
       !instruction &&
       !capitals &&
       !/^(?:1300|1800)\p{Pd}/u.test(label) &&
       label.endsWith(word) &&
       !(/^[A-Z]/.test(word) && clause.text.trim() === label) &&
-      !vanityContext(text, start, label)
+      !context
     )
       return label;
     collect(label, start);
@@ -411,7 +480,8 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
   }
   const labels: [number, number][] = [];
   const read = clauseReader(text);
-  text = separateBrands(text, (label, start) => labels.push([start, start + label.length]));
+  const inDirectory = directoryReader(text);
+  text = separateBrands(text, (label, start) => labels.push([start, start + label.length]), known);
   yield* labels;
   yield* savedSpans(text, known);
   // A dated headline can repeat the date's year in the same clause.
@@ -421,6 +491,7 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
     const stop = at + match[0].length;
     while (at < stop) {
       const { clause, instruction, labelled, dial } = read(at);
+      const directory = inDirectory(at);
       // Only classify a complete run from its start. A date, clock or
       // labelled range can be followed by another range or a count.
       token.lastIndex = at;
@@ -452,7 +523,15 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         const boundaryAt = clause.start + clause.text.length;
         const nextPrice = boundaryAt < stop && /^ *\p{Sc}/u.test(text.slice(boundaryAt + 1));
         const destination = destinationCue.test(text.slice(Math.max(0, at - 120), at));
-        let end = phoneEnd(text, at, nextPrice ? boundaryAt : stop, dial || destination);
+        let end = phoneEnd(text, at, nextPrice ? boundaryAt : stop, dial || destination || directory);
+        // A flattened description cell can start with availability, e.g.
+        // "Reception 0 24 hours". Leave the duration for the next pass.
+        if (directory) {
+          const extension = /^\d{1,4}(?=[ \t|]+\d{1,2} (?:hours?|days?|minutes?)\b)/i.exec(
+            text.slice(at, end + 12),
+          );
+          if (extension) end = at + extension[0].length;
+        }
         const number = text.slice(at, end);
         const digitCount = digitsOnly(number).length;
         const registered = /^\d+$/.test(number) && register.test(before);
@@ -473,13 +552,13 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         } else if (!registered && !money && number !== '24/7') {
           if (digitCount > 4 || serviceDigits.test(number)) {
             yield [at, end] as const;
-          } else if (!counted(number, text.slice(end))) {
+          } else if (!counted(number, text.slice(end), directory)) {
             // A list index and the following row can share the same run.
             end = Math.min(end, boundaryAt + 1);
             // After a dial instruction include alternatives ("dial 1 or 2")
             // while retaining quantities and references like F24.
             for (const group of text.slice(at, end).matchAll(dialCode)) {
-              if (!dial && !joinedCode.test(group[0])) continue;
+              if (!dial && !directory && !joinedCode.test(group[0])) continue;
               const start = at + group.index;
               const finish = start + group[0].length;
               const prefix = text.slice(Math.max(0, start - 40), start);

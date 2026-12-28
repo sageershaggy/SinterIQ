@@ -24,7 +24,7 @@ import {
   uncertain,
 } from './flow-intake';
 import { type HiddenLimit, maskDetails, screenPage, strings } from './flow-citations';
-import { currentOwnPages, quoteFinder } from './dna-proof';
+import { currentOwnPages, quoteFinder, quoteMatchesSource, type FindQuote } from './dna-proof';
 import { safeWebsiteUrl } from './enrich';
 import {
   approvedSiteLine,
@@ -54,13 +54,13 @@ basis: copy a specific task or service from facts into basis and into story. Lin
 Use two distinct row values verbatim from the customer's own messages or submitted form, chosen options, source cards, handled tasks or board tasks. Never use the search, assistant or post as submitted information. Read each complete reply. Keep its exclusions and conditions. If a choice is unclear, leave basis empty. Show what changed on screen and what staff still need to check. Never turn a preference into a reservation or a question into consent. Match each row to its own response. In advisor acknowledge two concrete details and use “I’ll” for the internal check, keeping the action and object clear. Start next with Check, Compare, Review or Verify. Use notes only for submitted text, pending checks or board owner and date. For an owner review omit the day and use the morning. For a customer with no published hours use 22:20 and evening lighting.`;
 
 const directions: Record<StoryType, string> = {
-  1: 'Customer asks what to send. Name the assistant in narration. For a document intake you may instead describe how the demo collects the details into one summary for the team. Quote the specific service in basis. Use a channel explicitly invited for that request. Respect channel restrictions. If none fits, leave basis empty. Name the quoted service and what the buyer already has. Choose one supported question below for what’s missing. Prefer the site’s intake list, then its form fields. Ask about timing or group size only when it changes the check. sample answers each part. Attachments only for requested PDFs or photos, with short sample labels. siteRule is one verbatim instruction to bring or send an item or check with an insurer, otherwise empty for IMT’s neutral acknowledgement. End title with enquiry. Ask only for missing items. Use the quoted channel for this request.',
+  1: 'Customer asks what to send. Name the assistant in narration. For a document intake you may instead describe how the demo collects the details into one summary for the team. Quote the specific service in basis. Use a channel explicitly invited for that request. Respect channel restrictions. If none fits, leave basis empty. Name the quoted service and what the buyer already has. Choose one supported question below for what’s missing. Start with the specific reason for the enquiry. Ask for a time only if it changes which option staff will check. Leave basis empty if none of the supported questions fits the site’s instructions. Prefer the site’s intake list, then its form fields. Ask about timing or group size only when it changes the check. sample answers each part. Attachments only for requested PDFs or photos, with short sample labels. siteRule is one verbatim instruction to bring or send an item or check with an insurer, otherwise empty for IMT’s neutral acknowledgement. End title with enquiry. Ask only for missing items. Use the quoted channel for this request.',
   2: 'Staff gather one request. Supply 3-4 distinct source cards with a short detail each, combining into one summary. Combine values for one case across sources. Identify one decision the combined details support. Show how one preference affects the comparison. Repeat one sample reference on every card, e.g. “Shipment F24 · Two pallets”.',
   3: 'Customer explores a fresh concept. Supply a quoted headline, two or three distinct listed services, then a sample enquiry and preference for the form. Follow one listed service into the form. Show how the preference guides the next check. Name the selected service in the form. Use the buyer’s natural verb for the listed service. Repeat the request in the form. Have the buyer ask about a choice the form offers. Show how the submitted preference narrows the team’s options.',
   4: 'Customer completes one listed task (booking, quote, order status or check-in). Give exactly three steps, each a label and an illustrative choice. Done means the request is complete, never a confirmed booking. Carry two choices into a pending request. State what still needs approval.',
-  5: 'Write a buyer search using a short quoted service as offer plus a city or country as area, especially for B2B. Use searchArea from IMT for the query only, otherwise a quoted city or country, otherwise empty. Never add "near me" for B2B or assume walk-in service. The buyer taps a sample result. Supply a sample enquiry. No other names, order or visibility claims. Put the project context and question in the enquiry. Summarise only submitted details. Connect the search to a specific buying question. Name the offer in the opening. Put the project in one statement before a separate question. Explain how the buyer’s submitted scope changes what the team needs to know. For example, “This demo flags two sites for the roll-out. Your team can decide if each needs separate plans.” Keep the location out of the brief unless the buyer supplied it independently.',
-  6: 'Customer sees a concept social post for a listed offer with a quoted headline. Supply an incoming message asking about the offer. Use reference for a short illustrative post identifier repeated in the message. Tie the message to one visible post detail. Choose one complete, natural headline. Reject joined labels and repeated claims. If none fits, leave headline and basis empty for review. Choose a quoted headline that fits a direct message. Do not suggest a phone call. Open with the buyer’s request in two short phrases. Repeat the request in the message and ask the question there only. Include the sample reference. Ask one question that staff can answer by looking up that specific offer. In narration, say what the reference lets staff identify.',
-  7: 'Owner looks at the morning inbox. Supply four or five different handled tasks such as a call note, invoice, booking confirmation or reminder for the morning summary. Separate completed tasks from one outstanding decision grounded in the listed work. Distinguish completed paperwork from outstanding checks.',
+  5: 'Write a buyer search using a short quoted service as offer plus a city or country as area, especially for B2B. Use searchArea from IMT for the query only, otherwise a quoted city or country, otherwise empty. Never add "near me" for B2B or assume walk-in service. The buyer taps a sample result. Supply a sample enquiry. No other names, order or visibility claims. Put the project context and question in the enquiry. Summarise only submitted details. Connect the search to a specific buying question. Name the offer in the opening. Put the project in one statement before a separate question. Explain how the buyer’s submitted scope changes what the team needs to know. For example, “This demo flags two sites for the roll-out. Your team can decide if each needs separate plans.” Keep the location out of the brief unless the buyer supplied it independently. Carry the buyer’s constraint into NEXT and the spoken check. “Two sites for the roll-out. I’ll check whether each needs its own plan.”',
+  6: 'Customer sees a concept social post for a listed offer with a quoted headline. Supply an incoming message asking about the offer. Use reference for a short illustrative post identifier repeated in the message. Tie the message to one visible post detail. Choose one complete, natural headline. Reject joined labels and repeated claims. If none fits, leave headline and basis empty for review. Choose a quoted headline that fits a direct message. Do not suggest a phone call. Open with the buyer’s request in two short phrases. Repeat the request in the message and ask the question there only. Include the sample reference. Ask one question that staff can answer by looking up that specific offer. In narration, say what the reference lets staff identify. Name the lookup precisely. “They’d like a viewing for listing L24. I’ll check which agent handles it.”',
+  7: 'Owner looks at the morning inbox. Choose one piece of work from the site. Show four or five tasks already handled for that same case. Which two records let staff answer the owner’s question? Put those two on the card. Separate completed tasks from one outstanding decision grounded in the listed work. Distinguish completed paperwork from outstanding checks.',
   8: 'Staff organise a project. Supply three updates in order To do, In progress, Done. Each has a source, short task, owner role (never a name) and relative date (Today, Yesterday or This week). Have the responsible role answer the owner’s question using two board entries. Say which two records the responsible person will compare. Give one row per update in board order, matching its lane, task and owner · date. Only the first row has the pending icon. Keep all three updates on one project. Show how the completed task helps the coordinator check what remains. Name the quoted project work in one board task and have the coordinator refer to it naturally the next morning. For example, show “Waterproofing milestones” and say “I’ll check the waterproofing dates against the team lead’s draft timeline.”',
 };
 
@@ -245,7 +245,23 @@ function selectEvidence(
   screen: ReturnType<typeof flowScreen>,
 ) {
   const pages = currentOwnPages(db, lead);
-  const find = quoteFinder(db, lead, pages);
+  const findSource = quoteFinder(db, lead, pages);
+  let missingContext = false;
+  const find: FindQuote = (quote, sourceId) => {
+    const page = findSource(quote, sourceId);
+    if (!page) return;
+    // A quote can omit a directory heading or the digits beside a vanity
+    // number. Never reintroduce digits that the complete page screened out.
+    const screened = mask(quote);
+    if (/\d/.test(screened)) {
+      const source = mask(page.text);
+      if (source.includes('[phone]') && !quoteMatchesSource(screened, source)) {
+        missingContext = true;
+        return;
+      }
+    }
+    return page;
+  };
   const passages = new Map<number, string[]>();
   const answers = answersForEmail(db, lead, find);
   // Check each current quote independently. Even when a sibling citation has
@@ -308,7 +324,8 @@ function selectEvidence(
   for (const route of routes)
     if (!privateQuote(route.replaceAll('[phone]', ''))) screened.push(route);
   const restrictions = JSON.stringify(screened).length <= 4000 ? screened : [];
-  const missingRestriction = missingLimit || restrictions.length !== screened.length;
+  const missingRestriction =
+    missingContext || missingLimit || restrictions.length !== screened.length;
   const slots = evidenceSlots[type];
   const candidates = answers.flatMap((a) =>
     a.evidence.map((e) => ({ key: a.question_key, quote: e.quote, page: e.page })),
