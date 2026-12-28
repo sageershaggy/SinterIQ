@@ -51,7 +51,7 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
       if (couldHideTime(normalized) && nearLimit(source, offset, offset + original.length))
         onHiddenLimit('time');
     }
-    return /^[+\s()./·\p{Pd}\d]+$/u.test(normalized) ? '[phone]' : '[redacted]';
+    return /^[+\s()./:,·\p{Pd}\d]+$/u.test(normalized) ? '[phone]' : '[redacted]';
   }
   const screened = screen(text, (original, offset, normalized) =>
     redact(original, offset, text, normalized),
@@ -88,18 +88,13 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
 
 // A verified multi-sentence quote can carry exceptions beyond its first
 // sentence. Do not cut it at an internal boundary, even across line breaks.
-export function screenPage(
-  text: string,
-  screen: Screen,
-  quotes: string[] = [],
-  onHiddenLimit?: HiddenLimit,
-) {
-  const masked = maskDetails(text, screen, onHiddenLimit)
+export function screenPage(screenedPage: string, screenedQuotes: string[] = []) {
+  const masked = screenedPage
     .trim()
     .replace(/\s+/g, (space) => (/[\r\n]/.test(space) ? '\n' : ' '));
   const flat = masked.replaceAll('\n', ' ').toLowerCase();
-  const spans = quotes.flatMap((quote) => {
-    const wanted = maskDetails(quote, screen).trim().replace(/\s+/g, ' ').toLowerCase();
+  const spans = screenedQuotes.flatMap((quote) => {
+    const wanted = quote.trim().replace(/\s+/g, ' ').toLowerCase();
     const start = flat.indexOf(wanted);
     return start < 0 ? [] : [{ start, end: start + wanted.length }];
   });

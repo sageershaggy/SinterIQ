@@ -1,97 +1,159 @@
-// Work on the provider's decoded text. Every barrier has the original length
-// so a later phone match can still be mapped to the exact source characters.
-const day = '(?:0?[1-9]|[12]\\d|3[01])';
-const month = '(?:0?[1-9]|1[0-2])';
-const year = '(?:19|20)\\d\\d';
-const date = new RegExp(
-  String.raw`\b(?:${year}[-./]${month}[-./]${day}|(?:${day}[-./]${month}|${month}[-./]${day})[-./](?:${year}|\d\d))\b`,
-  'g',
-);
-const monthName =
-  '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?';
-const ordinal = day + '(?:st|nd|rd|th)?';
-const writtenDate = new RegExp(
-  String.raw`\b(?:${monthName}[\s-]+${ordinal}|${ordinal}[\s-]+(?:of\s+)?${monthName})(?:,?[\s-]+${year})?\b`,
-  'gi',
-);
-const compact = '(?:[01]\\d|2[0-3])[0-5]\\d';
-const hours = new RegExp(String.raw`\b${compact}\s*\p{Pd}\s*${compact}\b`, 'gu');
-const amount = String.raw`\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?`;
-const codes = Intl.supportedValuesOf('currency').join('|');
-const currency = String.raw`(?:\p{Sc}|\b(?:${codes}|[Rr]s\.?|[Dd]hs?)(?!\p{L}))`;
-const price = new RegExp(
-  String.raw`${currency}\s*${amount}\b|\b${amount}\s*(?:${currency}|%|per\s*cent\b)`,
-  'gu',
-);
-
-// Keep the existing safeguards for glued labels (Tel800555) and for
-// explicitly labelled short codes. Ordinary digit runs never need a label.
+// Decide about complete runs on the decoded source. Never exempt a price,
+// year or clock embedded in a longer number.
+const run = /(?:\+\s*)?(?:\((?=\d{2,4}\)))?\d(?:(?:[\s()./+·\p{Pd}]*|:|,(?=\d{3}\b))\d)*/gu;
 const phoneCue =
-  /\b(?:(?:calls?|ring|dial|phone|telephone|tel|ph|mobile|mob|cell|fax|whats[\s-]?app|hotline|helpline|landline|sms|text|contact|toll[\s-]?free)(?=\b|\d)(?:\.?\s*no\b\.?)?|[tmp]\s*:)/iu;
-export const directCue = new RegExp(
-  phoneCue.source + String.raw`(?:\s+(?:us|me|on|at|number|no|is)){0,3}[\s(.:#=\p{Pd}]*$`,
-  'iu',
-);
+  /\b(?:(?:calls?|ring|dial|phone|telephone|tel|ph|mobile|mob|cell|fax|whats[\s-]?app|hotline|helpline|landline|sms|text|contact|toll[\s-]?free)(?=\b|\d)|[tmp]\s*:)/iu;
+const hoursWord =
+  /\b(?:opens?|opening|hours?|timings?|daily|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/i;
+const clock = '(?:[01]?\\d|2[0-3])(?:[:.]?[0-5]\\d)?';
+const clockRange = new RegExp('^' + clock + '(?:\\s*\\p{Pd}\\s*' + clock + ')?$', 'u');
+const hourSuffix = /^\s*(?:[ap]\.?m|h|hrs?|hours?)\b/i;
+const fromTime = new RegExp('\\bfrom\\s+' + clock + '\\s+to\\s*$', 'i');
+const toTime = new RegExp('^\\s+to\\s+' + clock + '\\b', 'i');
+const register =
+  /\b(?:(?:trade\s+)?licen[cs]e|reg(?:istration)?|cr|trn|vat)[.:\s#-]*(?:no\.?|number)?[\s:#-]*$/i;
+const amount = /^\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?$/;
+const currency =
+  '(?:\\p{Sc}|(?:' + Intl.supportedValuesOf('currency').join('|') + '|[Rr]s\\.?|[Dd]hs?))';
+const currencyBefore = new RegExp('(?<!\\p{L})' + currency + '\\s*$', 'u');
+const currencyAfter = new RegExp('^\\s*(?:' + currency + '(?!\\p{L})|%|per\\s*cent\\b)', 'u');
+const monthName =
+  /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?[\s-]+$/i;
 
-// Look in both directions on the decoded source, before any exception can
-// hide the label. Count number groups too, so a country prefix or an
-// alternative in a short list cannot hide a clock-shaped phone number.
-const gap = String.raw`[^\p{L}\d]*(?:[\p{L}\d]+[^\p{L}\d]+){0,4}`;
-const leftCue = new RegExp(phoneCue.source + gap + '$', 'iu');
-const rightCue = new RegExp('^' + gap + phoneCue.source, 'iu');
-function phoneLabelAfter(text: string, end: number) {
-  const after = text.slice(end, end + 160);
-  return !/^\)?[.!?]\s/.test(after) && rightCue.test(after);
+function date(value: string, before: string) {
+  const named = /^(\d{1,2})[\s-]+(?:19|20)\d\d$/.exec(value);
+  if (named && monthName.test(before)) return +named[1] >= 1 && +named[1] <= 31;
+  const parts = /^(\d{1,2}|(?:19|20)\d\d)([./-])(\d{1,2})\2(\d{1,2}|(?:19|20)\d\d)$/.exec(value);
+  if (!parts) return false;
+  const [, a, , b, c] = parts;
+  const ymd = a.length === 4;
+  if (ymd ? c.length > 2 : c.length < 2) return false;
+  const year = ymd ? +a : c.length === 2 ? 2000 + +c : +c;
+  const valid = (day: number, month: number) =>
+    month >= 1 && month <= 12 && day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return ymd ? valid(+c, +b) : valid(+a, +b) || valid(+b, +a);
 }
 
-export function nearPhoneLabel(text: string, start: number, end: number) {
-  // Don't let a directory entry bleed into the next sentence. Keep dots
-  // in abbreviations such as "Tel. No." and "Reg. No." intact.
-  const before = text
-    .slice(Math.max(0, start - 160), start)
-    .split(/(?<=\d)[.!?]\s+/)
-    .at(-1)!;
-  return leftCue.test(before) || phoneLabelAfter(text, end);
-}
-
-export function flowPhoneText(text: string) {
-  const protect = (token: string) => '#'.repeat(token.length);
-  const barrier = (token: string, offset: number) =>
-    nearPhoneLabel(text, offset, offset + token.length) ? token : protect(token);
-  // Keep adjoining hours separate from a complete phone. A country prefix
-  // alone is not a complete phone, and "or" introduces a second number.
-  const clock = (token: string, offset: number) => {
-    const before = text.slice(Math.max(0, offset - 80), offset);
-    if (
-      /(?:\d[.\s\p{Pd}]*){4}\d\s*\(?\s*$/u.test(before) &&
-      !phoneLabelAfter(text, offset + token.length)
-    )
-      return protect(token);
-    return barrier(token, offset);
+// Keep abbreviations such as "Tel. No." inside the clause. Walk forward
+// once even on pages containing long directories.
+function clauseLookup(text: string) {
+  const breaks = text.matchAll(/[,;|!?\r\n]|(?<!\b(?:tel|ph|mob|no|reg|lic|rs))\.(?=\s|$)/gi);
+  const cues = (clause: string) => ({
+    phone: phoneCue.test(clause),
+    hours: hoursWord.test(clause),
+  });
+  let end = breaks.next().value?.index ?? text.length;
+  let clause = cues(text.slice(0, end));
+  return (index: number) => {
+    while (index > end) {
+      const start = end + 1;
+      end = breaks.next().value?.index ?? text.length;
+      clause = cues(text.slice(start, end));
+    }
+    return clause;
   };
+}
+
+export function inboxPhoneDigits(text: string, phones: Set<string>) {
+  const add = (value: string) => {
+    const digits = value.replace(/\D/g, '');
+    if (digits.length >= 5) phones.add(digits);
+  };
+  for (const match of text.matchAll(run)) {
+    add(match[0]);
+    for (const { number } of entries(text, match[0], match.index)) add(number);
+  }
+}
+
+// A full number may adjoin a separate sentence or parenthesised hours.
+// A country prefix alone must never be detached from its number.
+function* entries(text: string, value: string, index: number, known?: ReadonlySet<string>) {
+  if (known?.has(value.replace(/\D/g, ''))) {
+    yield { at: index, number: value, adjoining: false };
+    return;
+  }
+  let start = 0;
+  let adjoining = false;
+  // In flattened pages a dated heading may immediately precede a count,
+  // e.g. "September 24, 2025 6 Insights ...".
+  const year = /^(?:19|20)\d\d\s+/.exec(value);
+  if (
+    year &&
+    monthName.test(text.slice(Math.max(0, index - 24), index).replace(/\d{1,2},\s*$/, ''))
+  ) {
+    yield { at: index, number: value.slice(0, 4), adjoining };
+    start = year[0].length;
+  }
+  for (const gap of value.matchAll(/\.\s+|\s+\(?/g)) {
+    if (gap.index <= start) continue;
+    const tail = value.slice(gap.index + gap[0].length);
+    if (gap[0].startsWith('.')) {
+      if (!/^(?:\D*\d){5}/.test(tail)) continue;
+    } else {
+      if (!clockRange.test(tail)) continue;
+      const explicit = tail.includes(':') || hourSuffix.test(text.slice(index + value.length));
+      if (!explicit && !(gap[0].endsWith('(') && /\p{Pd}/u.test(tail))) continue;
+    }
+    const prior = value.slice(start, gap.index);
+    if (!/^(?:\D*\d){5}/.test(prior) && !(/^(19|20)\d\d$/.test(prior) && date(tail, ''))) continue;
+    yield { at: index + start, number: prior, adjoining };
+    start = gap.index + gap[0].length;
+    adjoining = !gap[0].startsWith('.');
+  }
+  yield { at: index + start, number: value.slice(start), adjoining };
+}
+
+function nonPhone(
+  number: string,
+  before: string,
+  after: string,
+  { hours, labelled, adjoining }: { hours: boolean; labelled: boolean; adjoining: boolean },
+) {
+  if (number.startsWith('+')) return false;
+  if (number === '24/7') return true;
+  const digits = number.replace(/\D/g, '').length;
+  if (clockRange.test(number)) {
+    if (number.includes(':')) return true;
+    if (
+      !/\p{Pd}/u.test(number) &&
+      (fromTime.test(before) || (/\bfrom\s*$/i.test(before) && toTime.test(after)))
+    )
+      return true;
+    if ((!labelled || adjoining) && (hours || hourSuffix.test(after))) return true;
+    if (adjoining && digits < 5) return true;
+  }
+  if (labelled) return digits < 3;
+  // A comma ends a run. We read grouped amounts together only to compare
+  // against known phones first (including e.g. 12,345 for saved 12345).
+  if (digits < 5 || /^\d{1,3}(?:,\d{3})+$/.test(number)) return true;
   return (
-    text
-      .replace(date, barrier)
-      .replace(writtenDate, barrier)
-      .replace(hours, clock)
-      .replace(/\b(?:[01]?\d|2[0-3])\.[0-5]\d\s*\p{Pd}\s*(?:[01]?\d|2[0-3])\.[0-5]\d\b/gu, clock)
-      .replace(/\b(?:24\s*\/\s*7|(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[ap]m)?)\b/gi, protect)
-      .replace(
-        /(?<!\d[.\p{Pd}])\b(?:[01]?\d|2[0-3])\s*\p{Pd}\s*(?:[01]?\d|2[0-3])(?:\s*[ap]m)?\b(?![.\p{Pd}]\d)/giu,
-        clock,
-      )
-      .replace(/\b(?:0?[1-9]|1[0-2])\s*[ap]m\b/gi, protect)
-      .replace(price, barrier)
-      .replace(
-        /\b(?:licen[cs]e|trade|reg(?:istration)?|cr|trn)[.:\s#-]*(?:no\.?|number)?[\s:#-]*\d{5,}\b/gi,
-        barrier,
-      )
-      .replace(
-        /\b(?:[\p{L}]+\d[\p{L}\d]*|\d+\p{L}+|(?:INV|REF)-\d+|[A-Z]{1,6}-(?:19|20)\d\d)\b/giu,
-        (id, offset) => (phoneCue.test(id) || /^(?:x|ext)\d/i.test(id) ? id : barrier(id, offset)),
-      )
-      .replace(/\b(?:19|20)\d\d\s*\p{Pd}\s*(?:19|20)\d\d\b/gu, barrier)
-      // A final group such as the 2079 in 651.2079 isn't a standalone year.
-      .replace(/(?<![\d+][.\s/-])\b(?:19|20)\d\d\b(?![.\s/-]\d)/g, barrier)
+    date(number, before) ||
+    (/^\d+$/.test(number) && register.test(before)) ||
+    (amount.test(number) && (currencyBefore.test(before) || currencyAfter.test(after)))
   );
+}
+
+export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
+  const clauseAt = clauseLookup(text);
+  let labelledEnd = -1;
+  for (const match of text.matchAll(run)) {
+    for (const { at, number, adjoining } of entries(text, match[0], match.index, known)) {
+      const digits = number.replace(/\D/g, '');
+      const end = at + number.length;
+      if (end <= labelledEnd) continue;
+      const before = text.slice(Math.max(0, at - 80), at);
+      const after = text.slice(end, end + 40);
+      const clause = clauseAt(at);
+      const alternative =
+        labelledEnd >= 0 &&
+        /^(?:\)\s*)?(?:[,;|]\s*)?(?:or|and|&)?\s*\(?$/i.test(text.slice(labelledEnd, at).trim());
+      const context = { hours: clause.hours, labelled: clause.phone || alternative, adjoining };
+      if (!known.has(digits) && nonPhone(number, before, after, context)) continue;
+      const extension = /^\s*[,;]?\s*\(?\s*(?:ext(?:ension)?\.?|x)\s*[:.#=]?\s*\d{1,6}\b\)?/i.exec(
+        after,
+      );
+      labelledEnd = end + (extension?.[0].length ?? 0);
+      yield [at, labelledEnd] as const;
+    }
+  }
 }

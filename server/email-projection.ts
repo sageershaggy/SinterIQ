@@ -1,5 +1,5 @@
 import { decodeHTMLStrict } from 'entities';
-import { directCue, flowPhoneText, nearPhoneLabel } from './flow-numbers';
+import { flowPhoneSpans, inboxPhoneDigits } from './flow-numbers';
 import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
 import type { DB } from './database';
@@ -41,6 +41,32 @@ export interface ProviderPrivacy {
   notes: string;
   literals?: string[];
   maskShortPhones?: boolean;
+  inboxPhones?: ReadonlySet<string>;
+}
+
+// The inbox has no structured phone field. Keep only digit candidates from
+// this lead's messages locally, including numbers in signatures.
+export function flowPrivacy(db: DB, lead: Lead): ProviderPrivacy {
+  const privacy = providerPrivacy(db, lead);
+  const inboxPhones = new Set<string>();
+  const messages = db.prepare(
+    'SELECT from_name, subject, body FROM incoming_messages WHERE project_id=? AND lead_id=?',
+  );
+  for (const row of messages.iterate(lead.project_id, lead.id) as Iterable<Record<string, string>>) {
+    for (const field of Object.values(row)) inboxPhoneDigits(detectionText(field).text, inboxPhones);
+  }
+  const submissions = db
+    .prepare(
+      "SELECT DISTINCT contact_phone FROM campaign_submissions WHERE project_id=? AND lead_id=? AND contact_phone<>'' AND erased_at IS NULL",
+    )
+    .pluck()
+    .all(lead.project_id, lead.id) as string[];
+  return {
+    ...privacy,
+    phones: [...privacy.phones, ...submissions],
+    maskShortPhones: true,
+    inboxPhones,
+  };
 }
 
 // Unicode decimal digits occur in contiguous groups of ten, starting at zero.
@@ -176,9 +202,7 @@ export function providerScreen(
     ? new RegExp('(?<!\\p{L})(?:' + [...parts].join('|') + ')(?!\\p{L})', 'giu')
     : null;
   const fullNamePattern = full.size ? new RegExp([...full].join('|'), 'giu') : null;
-  const phoneNumber = privacy?.maskShortPhones
-    ? /(?:\+\s*)?(?:\((?=\d{2,4}\)))?\d(?:[\s()./+·\p{Pd}]*\d){2,}/gu
-    : /(?:\+\s*)?(?:\((?=\d{2,4}\)))?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu;
+  const phoneNumber = /(?:\+\s*)?(?:\((?=\d{2,4}\)))?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu;
   // Horizontal spaces only around dots so sentence periods and line breaks are never swallowed.
   const h = '[ \\t\\u00a0]';
   const address = new RegExp(
@@ -200,9 +224,12 @@ export function providerScreen(
     privacy?.maskShortPhones ? /\bmailto:[^\s<>]+/gi : /\b(?:mailto|tel):[^\s<>]+/gi,
     address,
   ];
-  const phonePatterns = new Set([phoneNumber]);
+  const phonePatterns = new Set<RegExp>();
+  if (!privacy?.maskShortPhones) phonePatterns.add(phoneNumber);
+  const known = new Set(privacy?.inboxPhones);
   for (const phone of privacy?.phones ?? []) {
     const digits = normalize(phone || '').replace(/\D/g, '');
+    if (privacy?.maskShortPhones && digits) known.add(digits);
     if (digits.length >= 5)
       phonePatterns.add(new RegExp(digits.split('').join('[\\s()./\\u00b7\\p{Pd}]*'), 'gu'));
   }
@@ -226,10 +253,13 @@ export function providerScreen(
   ) => {
     const { text, start, end } = detectionText(raw);
     const formText = formValueText(raw, text, start);
-    const phoneText = privacy?.maskShortPhones ? flowPhoneText(formText) : formText;
     // Locate URLs before decoding so escaped spaces stay inside their URL.
     const urls = [...raw.matchAll(/\b(?:https?:\/\/|www\.|internal:)[^\s<>"]+/gi)];
     const spans: [number, number][] = [];
+    if (privacy?.maskShortPhones) {
+      for (const [i, j] of flowPhoneSpans(formText, known))
+        spans.push([start?.[i] ?? i, end?.[j - 1] ?? j]);
+    }
     // Also check the regular text below. A literal + can be significant in a saved value.
     if (formText !== text) {
       for (const pattern of formLiterals) {
@@ -248,7 +278,7 @@ export function providerScreen(
     for (const pattern of patterns) {
       if (pattern === linkedIn && slug) continue;
       if (pattern === address && !text.includes('@')) continue;
-      const source = phonePatterns.has(pattern) ? phoneText : text;
+      const source = phonePatterns.has(pattern) ? formText : text;
       let previousEnd = -1;
       let before = '';
       for (const match of source.matchAll(pattern)) {
@@ -273,7 +303,7 @@ export function providerScreen(
             }
           }
         }
-        if (!privacy?.maskShortPhones && pattern === phoneNumber && /^\d{4}-\d\d-\d\d$/.test(match[0])) continue;
+        if (pattern === phoneNumber && /^\d{4}-\d\d-\d\d$/.test(match[0])) continue;
         // A run of digits in a named slug can be a profile ID. Saved phone
         // patterns still apply, as do generic checks on phone-only slugs.
         if (pattern === phoneNumber && i >= identifierStart && /^\d+$/.test(match[0])) continue;
@@ -288,18 +318,13 @@ export function providerScreen(
           }
         }
         let j = i + match[0].replace(/[.,;:!?]+$/, '').length;
-        if (pattern === phoneNumber && (acceptPhone || privacy?.maskShortPhones)) {
+        if (pattern === phoneNumber && acceptPhone) {
           // Carry a telephone label across a list of numbers, stopping at prose.
           if (previousEnd < 0 || i - previousEnd > 100 ||
               !phoneSeparator.test(source.slice(previousEnd, i))) {
             before = source.slice(Math.max(0, i - 100), i);
           }
-          if (privacy?.maskShortPhones && !match[0].startsWith('+')) {
-            const digits = match[0].replace(/\D/g, '').length;
-            // Short codes need a nearby label or a carried label in a list.
-            if (digits < 5 && !directCue.test(before) && !nearPhoneLabel(formText, i, j)) continue;
-          }
-          if (acceptPhone && !acceptPhone(match[0], before)) {
+          if (!acceptPhone(match[0], before)) {
             previousEnd = -1;
             continue;
           }

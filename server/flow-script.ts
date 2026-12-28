@@ -33,7 +33,7 @@ import {
   insurerCheck,
   insurerInstruction,
 } from './flow-approved';
-import { providerPrivacy, providerScreen } from './email-projection';
+import { flowPrivacy, providerScreen } from './email-projection';
 import { contactNames, namesPerson } from './person-record';
 import { reportsCapture } from './capture-rule';
 import { HttpError } from './validation';
@@ -46,7 +46,7 @@ Use a site-specific detail that changes what staff do next. Show what the buyer 
 No personal or contact details, real people, sensitive data, advice, prices, statistics, guarantees, rankings, promises or additional invitations. Never criticise their work, compare sites, describe their current site or suggest slow service, unanswered enquiries, waiting, lost business or competitors. No countdowns or live product claims. IMT supplies the closing.
 story: one sentence showing the team's work in this example. day: a weekday explicitly supported by a quote, otherwise empty. time: illustrative HH:MM in 24-hour time. plainFact: a permitted closure only if the quotes explicitly close that day, else empty. nextDay and nextTime: next published opening weekday and h:mm AM/PM, or "Next morning" with the quoted daily opening time if available, otherwise empty time. Never invent weekdays or use calendar dates anywhere, including rows and tasks. Use Today, Yesterday or This week. staffRole: a short job title, default Coordinator. siteLine: optional complete verbatim sentence explaining why details matter, otherwise empty. No risk language anywhere else.
 customerScene and advisorScene: visual directions for the first and second actors. One fictional adult each, aged 25-55. Clothing, gesture, natural light and setting should fit their work and the moment. No dialogue, real people, screens facing camera or branding.
-customer, narration and advisor: two short caption phrases each, together one natural spoken line of at most 20 words. customer is the FIRST actor even for staff stories. Start only Humaira’s narration with “This demo”. For Active Auto’s insurance intake use “This demo collects the repair details and puts them in one summary for your team.” Name the decision in Humaira’s narration and explain which supplied detail narrows it. Let staff say what they’ll check. For internal work, name the records and the decision they inform. The second actor acknowledges two details then says what to check next.
+Write customer, narration and advisor as two short caption phrases each, forming one spoken line per speaker. Aim for 12 words for the opening, 14 for staff and 15 for narration. Never exceed 20 per line. customer is the FIRST actor even for staff stories. Start only Humaira’s narration with “This demo”. For Active Auto’s insurance intake use “This demo collects the repair details and puts them in one summary for your team.” Name the decision in Humaira’s narration and explain which supplied detail narrows it. Let staff say what they’ll check. For internal work, name the records and the decision they inform. The second actor acknowledges two details then says what to check next.
 title: short summary heading. rows: two or three groups of supplied details, with label, value, optional note (empty string when absent) and matching icon. Distinguish samples from pending checks. next: one internal review step, never a promise.
 For quoted fields use only a complete exact sentence for headline and exact short phrases for services, offer and task. Use empty strings or an empty list if missing. Never use a fragment that changes the meaning. Show the selected service at work. Start with a real task from \`facts\` in a believable moment. Without hours, stage customer enquiries late evening and omit the weekday. What is already in hand? What does the buyer need to send or the owner need to decide? Show two concrete, non-sensitive sample values. Carry both unchanged into rows. Have the staff member say what they can now check. For example, “An Elementary tour and a request to meet faculty. I’ll check who’s available.” Never say “I have the details”. Omit promises even inside quotes. Name the detail that changes the next decision. If the line could fit any business, rewrite it using this case.
 Show what the buyer already has and ask only for missing details. Respect exclusions. Keep unanswered questions pending. Name the decision those details help the owner make. Narrate only what appears. Next morning, mention two supplied details naturally and describe the same check as NEXT in spoken English. Never tell a customer to expect a result, contact or response time.
@@ -59,9 +59,9 @@ const directions: Record<StoryType, string> = {
   3: 'Customer explores a fresh concept. Supply a quoted headline, two or three distinct listed services, then a sample enquiry and preference for the form. Follow one listed service into the form. Show how the preference guides the next check. Name the selected service in the form. Use the buyer’s natural verb for the listed service. Repeat the request in the form. Have the buyer ask about a choice the form offers. Show how the submitted preference narrows the team’s options.',
   4: 'Customer completes one listed task (booking, quote, order status or check-in). Give exactly three steps, each a label and an illustrative choice. Done means the request is complete, never a confirmed booking. Carry two choices into a pending request. State what still needs approval.',
   5: 'Write a buyer search using a short quoted service as offer plus a city or country as area, especially for B2B. Use searchArea from IMT for the query only, otherwise a quoted city or country, otherwise empty. Never add "near me" for B2B or assume walk-in service. The buyer taps a sample result. Supply a sample enquiry. No other names, order or visibility claims. Put the project context and question in the enquiry. Summarise only submitted details. Connect the search to a specific buying question. Name the offer in the opening. Put the project in one statement before a separate question. Explain how the buyer’s submitted scope changes what the team needs to know. For example, “This demo flags two sites for the roll-out. Your team can decide if each needs separate plans.” Keep the location out of the brief unless the buyer supplied it independently.',
-  6: 'Customer sees a concept social post for a listed offer with a quoted headline. Supply an incoming message asking about the offer. Use reference for a short illustrative post identifier repeated in the message. Tie the message to one visible post detail. Skip awkward snippets. Choose a quoted headline that fits a direct message. Do not suggest a phone call. Repeat the buyer’s request and question in the message. Include the sample reference. Ask one question that staff can answer by looking up that specific offer. In narration, say what the reference lets staff identify.',
+  6: 'Customer sees a concept social post for a listed offer with a quoted headline. Supply an incoming message asking about the offer. Use reference for a short illustrative post identifier repeated in the message. Tie the message to one visible post detail. Choose one complete, natural headline. Reject joined labels and repeated claims. If none fits, leave headline and basis empty for review. Choose a quoted headline that fits a direct message. Do not suggest a phone call. Repeat the buyer’s request and question in the message. Include the sample reference. Ask one question that staff can answer by looking up that specific offer. In narration, say what the reference lets staff identify.',
   7: 'Owner looks at the morning inbox. Supply four or five different handled tasks such as a call note, invoice, booking confirmation or reminder for the morning summary. Separate completed tasks from one outstanding decision grounded in the listed work. Distinguish completed paperwork from outstanding checks.',
-  8: 'Staff organise a project. Supply three updates in order To do, In progress, Done. Each has a source, short task, owner role (never a name) and relative date (Today, Yesterday or This week). Have the responsible role answer the owner’s question using two board entries. Say which two records the responsible person will compare. Give one row per update in board order, matching its lane, task and owner · date. Only the first row has the pending icon. Keep all three updates on one project. Show how the completed task helps the coordinator check what remains.',
+  8: 'Staff organise a project. Supply three updates in order To do, In progress, Done. Each has a source, short task, owner role (never a name) and relative date (Today, Yesterday or This week). Have the responsible role answer the owner’s question using two board entries. Say which two records the responsible person will compare. Give one row per update in board order, matching its lane, task and owner · date. Only the first row has the pending icon. Keep all three updates on one project. Show how the completed task helps the coordinator check what remains. Name the quoted project work in one board task and have the coordinator refer to it naturally the next morning.',
 };
 
 const line = (n: number, min = 2) =>
@@ -234,16 +234,15 @@ const evidenceSlots: Record<StoryType, RegExp[]> = {
 const promises =
   /\b(?:expect(?:s|ed|ing)?|look out for|wait for|count on|watch for|hear from|be in touch|(?:call|contact|reply|respond|get back to) you|(?:call|reply|response|confirmation|callback) (?:soon|shortly|in|by|within|today|tomorrow)|will|shall|promise\w*|commit(?:s|ted)? to|assure\w*|we['’]ll|you['’]ll|they['’]ll|(?:he|she|it)['’]ll|i['’]ll(?! (?:check|compare|review|verify)\b)|(?:booking|appointment|availability|reservation) (?:is )?confirmed|confirmed (?:appointment|reservation)|within \d+ (?:business )?(?:hours?|minutes?|days?))\b/i;
 function flowScreen(db: DB, lead: Lead) {
-  return providerScreen({ ...providerPrivacy(db, lead), maskShortPhones: true });
+  return providerScreen(flowPrivacy(db, lead));
 }
 
 function selectEvidence(
   db: DB,
   lead: Lead,
   type: StoryType,
-  safe: (s: string) => boolean,
+  mask: (s: string) => string,
   screen: ReturnType<typeof flowScreen>,
-  onHiddenLimit: HiddenLimit,
 ) {
   const pages = currentOwnPages(db, lead);
   const find = quoteFinder(db, lead, pages);
@@ -260,15 +259,15 @@ function selectEvidence(
     for (const e of answer.evidence) {
       const page = find(e.quote, e.source_id);
       if (!page) continue;
+      const masked = mask(e.quote);
       if (/[.!?]\s|[\r\n]/.test(e.quote)) {
         const quotes = passages.get(page.id) ?? [];
-        quotes.push(e.quote);
+        quotes.push(masked);
         passages.set(page.id, quotes);
       }
       // The approved risk passage includes its headings. They describe the
       // accident and claim process, not a condition on submitting a request.
       if (!approvedSiteLine(lead.name, page.url, e.quote)) {
-        const masked = maskDetails(e.quote, screen, onHiddenLimit);
         const { facts, restrictions } = partitionQuote(masked);
         for (const text of restrictions) limits.add(text);
         // Keep routing instructions as context, never as copyable evidence.
@@ -280,10 +279,11 @@ function selectEvidence(
     }
   }
   const checkerPages = Array.from(pages.values(), (page) =>
-    screenPage(page.text, screen, passages.get(page.id), onHiddenLimit),
+    screenPage(mask(page.text), passages.get(page.id)),
   );
   const privateQuote = (quote: string) =>
-    !safe(quote) ||
+    unsafe.test(quote) ||
+    reportsCapture(quote) ||
     /Head of|, [A-Z][a-z]+ [A-Z][a-z]+ (?:Head|Director)/.test(quote) ||
     /\[|(?:head of|contact|ask for|therapist|dr\.) [\p{Lu}][\p{L}]+ [\p{Lu}][\p{L}]+|\b(?:Street|Tower|(?:First|Second|Ground|\d+\w*) Floor|Suite|Mall|Building \d+|P\.?O\.? Box)\b/iu.test(
       quote,
@@ -309,9 +309,11 @@ function selectEvidence(
   }
   const ranked = candidates
     .flatMap((candidate) =>
-      partitionQuote(maskDetails(candidate.quote, screen)).facts.map((quote) => ({
+      partitionQuote(mask(candidate.quote)).facts.map((quote) => ({
         ...candidate,
-        quote,
+        // A listing badge and the headline can be flattened into one line.
+        // Keep the complete verbatim headline for the usual exact-quote check.
+        quote: type === 6 ? quote.replace(/^Just Listed (?=New to market\.$)/, '') : quote,
       })),
     )
     .flatMap(({ key, quote: raw, page }) => {
@@ -377,7 +379,18 @@ export function flowContext(
     if (reason === 'time') hiddenTime = true;
     else hiddenLimit = true;
   };
-  const safe = (s: string) => s === maskDetails(s, screen) && !unsafe.test(s) && !reportsCapture(s);
+  // Reuse each screened source across the writer and both reviews, including
+  // when the same evidence also appears as an answer or service description.
+  const screened = new Map<string, string>();
+  const mask = (source: string) => {
+    let value = screened.get(source);
+    if (value === undefined) {
+      value = maskDetails(source, screen, onHiddenLimit);
+      screened.set(source, value);
+    }
+    return value;
+  };
+  const safe = (s: string) => s === mask(s) && !unsafe.test(s) && !reportsCapture(s);
   const displayNames: Record<string, [string, string]> = {
     'djis.edu.sa': ['Dar Jana International School', 'Dar Jana'],
     'agrl.co.uk': ['Advance Global Recruitment Ltd', 'AGR'],
@@ -397,9 +410,8 @@ export function flowContext(
     db,
     lead,
     story_type,
-    safe,
+    mask,
     screen,
-    onHiddenLimit,
   );
   const facts = evidence.filter((e) => e.key !== 'tone').map((e) => e.quote);
   const tone = evidence.filter((e) => e.key === 'tone').map((e) => e.quote);
@@ -416,7 +428,7 @@ export function flowContext(
         a.evidence.every((e) => facts.includes(e.quote)),
     )
     .map((a) => a.answer);
-  const description = maskDetails(chosen.description, screen, onHiddenLimit);
+  const description = mask(chosen.description);
   const searchArea =
     story_type === 5 &&
     [lead.city, lead.country].find(
@@ -436,7 +448,7 @@ export function flowContext(
     companyFacts,
     story_type,
     service: {
-      name: chosen.name,
+      name: mask(chosen.name),
       description:
         unsafe.test(description.replace(/[\p{Sc}%]/gu, '')) ||
         reportsCapture(chosen.description) ||

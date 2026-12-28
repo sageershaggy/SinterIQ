@@ -162,7 +162,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     /Parent Workshops/,
     /Book a Tour/,
     /network roll-out/,
-    /Just Listed/,
+    /New to market\./,
     /Timesheet management/,
     /milestones/,
   ];
@@ -194,6 +194,12 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     assert.match(prompt.system, /Respect exclusions. Keep unanswered questions pending./);
     assert.match(prompt.system, /Read each complete reply\. Keep its exclusions and conditions\./);
     assert.match(prompt.system, /Name the detail that changes the next decision\./);
+    assert.match(
+      prompt.system,
+      /Aim for 12 words for the opening, 14 for staff and 15 for narration\./,
+    );
+    if (type === 6) assert.match(prompt.system, /Reject joined labels and repeated claims\./);
+    if (type === 8) assert.match(prompt.system, /Name the quoted project work in one board task/);
     assert.ok(
       prompt.system.includes(
         'Start only Humaira’s narration with “This demo”. For Active Auto’s insurance intake use “This demo collects the repair details and puts them in one summary for your team.”',
@@ -458,7 +464,8 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     }
     if (type === 6) {
       assert.ok(result.demo.screen && 'headline' in result.demo.screen);
-      assert.equal(result.demo.screen.headline, 'Just Listed New to market.');
+      assert.equal(result.demo.screen.headline, 'New to market.');
+      blocked({ screen: { ...raw.screen, headline: 'Just Listed New to market.' } });
       blocked({
         screen: { ...raw.screen, headline: 'The agent who holds a listing is the one to call' },
       });
@@ -834,6 +841,7 @@ function noticeReview(t: TestContext) {
     judge: (batch: SitePayload) => ReturnType<typeof clearSite> = clearSite,
     type: StoryType = 4,
     phoneQuote = '',
+    prepare?: (database: typeof db, lead: ReturnType<typeof seedFlowCompany>) => void,
   ) => {
     const fixture = withInvitation(companies.find((c) => c.service === flowServices[type])!);
     const lead = seedFlowCompany(db, {
@@ -844,6 +852,7 @@ function noticeReview(t: TestContext) {
           : a,
       ),
     });
+    prepare?.(db, lead);
     allow(lead.project_id);
     db.prepare(
       "INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at) VALUES(?,?,'website',?,?,'notice',?)",
@@ -959,7 +968,7 @@ test('unlabelled numbers are screened before splitting DNA, descriptions and web
   ].join(' ');
   const expected = routing.replace(/800 555|54321|789\n654/g, '[phone]');
   const keep =
-    'F24 L24 INV-2024. Licence No. 05965. 28/12/2026 and 12/28/26. 0800-1700. £12345 and 12.345%.';
+    'F24 L24 INV-2024. Licence No. 05965. 28/12/2026 and 12/28/26. Open 0800-1700. £12345 and 12.345%.';
   const message = routing + ' ' + keep;
   const { review, payloads, site } = await run(
     message + ' Campus information. '.repeat(550) + message,
@@ -1009,7 +1018,122 @@ test('telephone labels override numeric exceptions in every outgoing Flow payloa
   }
 });
 
-test('Flow recognises labels up to four words either side and preserves adjoining hours', () => {
+test('the round 12 admissions and reception numbers never reach a model, even on a local draft', async (t) => {
+  const run = noticeReview(t);
+  for (const line of [
+    'For tours, call our school admissions team on 0800-1234',
+    'For tours, call our admissions team on 0800-1234',
+    'Reception: 0800-1234',
+    'Hours: 0800-1234',
+    'Hours: 08&#48;0-%31２٣4',
+  ]) {
+    for (const draft of [false, true]) {
+      const sentence = line + (draft ? ' before noon.' : '.');
+      const { payloads, site, review } = await run(sentence, clearSite, 4, sentence, (_, lead) => {
+        if (!line.startsWith('For tours')) lead.company_phone = '08001234';
+      });
+      assert.equal(review.draftOnly, draft, sentence);
+      assert.equal(payloads.length, draft ? 1 : site.length + 2);
+      if (!draft) assert.ok(site.length > 0);
+      for (const payload of payloads)
+        assert.doesNotMatch(JSON.stringify(payload), /0800|1234|&#48;|%31|２|٣/, sentence);
+      const masked = sentence.replace(/08\S+/, '[phone]' + (draft ? '' : '.'));
+      const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
+      assert.equal(writer.service.description, masked);
+      assert.ok(writer.restrictions.includes(masked));
+      if (draft) continue;
+      const checker = payloads[1] as ReturnType<typeof checkInput>;
+      assert.equal(checker.service.description, masked);
+      assert.ok(checker.restrictions.includes(masked));
+      assert.ok(site.some((batch) => batch.passages.some((p) => p.text.includes(masked))));
+    }
+  }
+});
+
+test('contact and inbox phones override numeric exceptions only for the matching project and lead', async (t) => {
+  const run = noticeReview(t);
+  const sentence = 'Open 0810-1234. Daily 0810-1725. VAT 76543. Hours 0900-1730.';
+  const { payloads, site } = await run(sentence, clearSite, 4, sentence, (db, lead) => {
+    lead.contact_phone = '08101234';
+    db.prepare(
+      "INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role_category,phone,source_url,evidence,created_at,created_by) VALUES(?,?,'Test','test','other','0810 1725','','','','')",
+    ).run(lead.project_id, lead.id);
+    const add = db.prepare(
+      "INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,created_at) VALUES('fixture','1',?,'','[]','','','','',?,'',?,?,'')",
+    );
+    add.run(1, 'Private signature 76&#53;43', lead.project_id, lead.id);
+    const other = seedFlowCompany(db, companies[0]);
+    add.run(2, '0900 1730', other.project_id, other.id);
+  });
+  assert.ok(site.length);
+  assert.equal(payloads.length, site.length + 2);
+  for (const payload of payloads) {
+    assert.doesNotMatch(JSON.stringify(payload), /0810|1234|1725|76543|Private signature/);
+    assert.match(JSON.stringify(payload), /Hours 0900-1730/);
+  }
+});
+
+test('saved digits take precedence over every Flow numeric exception', () => {
+  const screen = providerScreen({
+    maskShortPhones: true,
+    names: [],
+    phones: ['0800 1234', '28-12-2026', '2026', '12345', '311220'],
+    notes: '',
+  });
+  for (const [text, expected] of [
+    ['Opening 08:00–12:34', 'Opening [phone]'],
+    ['Daily ０８００-١٢٣٤', 'Daily [phone]'],
+    ['Daily %30%38%30%30%2D1234', 'Daily [phone]'],
+    ['28/12/2026', '[phone]'],
+    ['Founded in 2026', 'Founded in [phone]'],
+    ['31.12.20', '[phone]'],
+    ['£12,345', '£[phone]'],
+    ['12.345%', '[phone]%'],
+    ['VAT 12345', 'VAT [phone]'],
+    ['Licence No. 12+345', 'Licence No. [phone]'],
+  ])
+    assert.equal(maskDetails(text, screen), expected, text);
+});
+
+test('unlabelled runs default to phone even when a fragment resembles an exception', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const number of [
+    '0800-1234',
+    '0800-1700',
+    '0000-2359',
+    '0800 – 2300',
+    '08.00-17.00',
+    '12345',
+    '123 45',
+    '123+45',
+    '12/345',
+    '123.456',
+    '12(3)45',
+    '31/02/2026',
+    '29/02/2025',
+    '2024-2025',
+    '1999 800555',
+    '800.2079',
+    '12345-99',
+    '123. 456',
+  ])
+    assert.equal(maskDetails(number, screen), '[phone]', number);
+  for (const text of [
+    'Open daily. Reception: 0800-1234.',
+    'Open daily; reception 0800-1234.',
+    'Call our school admissions team for a tour on 0800-1234 daily.',
+    'Call 800555 or 0800-1234 or 0800-1700 on Monday.',
+    'Call 800555 (0800-1700).',
+    'Trade 05965',
+    'AB12345',
+    'REF-12345',
+    'INV-12345',
+    'Open 2460-1700',
+  ])
+    assert.doesNotMatch(maskDetails(text, screen), /\d/, text);
+});
+
+test('Flow recognises phone clauses and preserves adjoining hours with evidence', () => {
   const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
   for (const label of [
     'tel',
@@ -1051,7 +1175,7 @@ test('Flow recognises labels up to four words either side and preserves adjoinin
     'Phone REF-800555',
   ])
     assert.match(maskDetails(text, screen), /\[phone\]/, text);
-  for (const hours of ['9-5 pm', '08:00–17:00', '0800-1700', '10-12']) {
+  for (const hours of ['9-5 pm', '08:00–17:00', '0800-1700 hrs', '10-12']) {
     const text = 'Call 800555 (' + hours + ').';
     assert.equal(maskDetails(text, screen), text.replace('800555', '[phone]'));
   }
@@ -1072,8 +1196,16 @@ test('Flow protects times, dates, amounts and references without a phone label',
     '9-5 pm',
     '9-5',
     '24/7',
-    '0000-2359',
-    '0800 – 2300',
+    'Daily 0000-2359',
+    'Mon-Fri 0800 – 2300',
+    '0800-1700 h',
+    '0800-1700 hours',
+    'Opening times 08.00–17.00',
+    'From 0800 to 1700',
+    'Call us from 0800 to 1700',
+    'Sunday 0800-1234',
+    'Timings: 0800-1700',
+    'May 31 2022',
     '28-12-2026',
     '12.28.2026',
     '2026/12/28',
@@ -1088,9 +1220,8 @@ test('Flow protects times, dates, amounts and references without a phone label',
     'F24',
     'L24',
     'INV-2024',
-    'AB12345',
     'Licence No. 05965',
-    'Trade 05965',
+    'VAT 05965',
     'Reg. 05965',
     'Trade Licence No. 05965',
     'Reg. No. 05965',
@@ -1114,7 +1245,7 @@ test('Flow protects times, dates, amounts and references without a phone label',
 
 test('compact closing times stay distinct at website review for the 22:20 request', async (t) => {
   const run = noticeReview(t);
-  const early = 'Online tour requests accepted 0800-1700 only.';
+  const early = 'Online tour requests accepted 0800-1700 hrs only.';
   const late = early.replace('1700', '2300');
   const judge = (batch: SitePayload) =>
     batch.invitation.time === '22:20' && batch.passages.some((p) => p.text.includes(early))
@@ -1133,6 +1264,7 @@ test('a possible time masked within eight words of a limit blocks release locall
   const run = noticeReview(t);
   const gap = 'campus '.repeat(7);
   for (const notice of [
+    'Online tour requests accepted 0800-1700 only.',
     'Requests accepted ' + gap + '0800 1700.',
     '0800-2500 ' + gap + 'only.',
     'Apply by https://school.example/17:30.',
@@ -2119,7 +2251,8 @@ test('picker keeps the supplied fit order and displays the selected template and
   assert.match(html, /required/);
 });
 
-test('each service selects a strict bridge schema and checks all of its screen fields', () => {
+test('each service selects a strict bridge schema and checks all of its screen fields', (t) => {
+  const { db } = reviewHarness(t);
   const { channel, ask, sample, siteRule, attachments, ...common } = story;
   const screens = Object.fromEntries(exampleAnswers.map(({ type, raw }) => [type, raw.screen]));
   const bad: Record<number, object> = {
@@ -2144,12 +2277,11 @@ test('each service selects a strict bridge schema and checks all of its screen f
     assert.ok(schemaGuard(flowAnswerSchema(type)), name);
     const raw = exampleAnswers.find((a) => a.type === type)!.raw;
     const fixture = companies.find((c) => c.service === name)!;
-    const quotes = (tone: boolean) =>
-      fixture.dna
-        .filter((a) => (a.key === 'tone') === tone)
-        .flatMap((a) => a.quotes.map((q) => q.quote));
-    const build = (data: unknown) =>
-      buildFlowScript(data, { ...context(type, quotes(false)), tone: quotes(true) }, (s) => s);
+    const lead = seedFlowCompany(db, withInvitation(fixture));
+    // Exercise the screen schema without the optional IMT search area fallback.
+    const { facts, tone } = flowContext(db, lead, { name, description: '' }, type);
+    const input = { ...context(type, facts), tone };
+    const build = (data: unknown) => buildFlowScript(data, input, (s) => s);
     const kit = build(raw);
     assert.equal(kit.service, name);
     assert.equal(kit.story_type, type);

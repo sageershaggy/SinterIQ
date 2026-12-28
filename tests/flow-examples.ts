@@ -198,7 +198,7 @@ export const exampleAnswers = [
     'Check which agent handles it',
     {
       offer: 'Lettings',
-      headline: 'Just Listed New to market.',
+      headline: 'New to market.',
       reference: 'Listing L24',
       message: 'I’d like a viewing for listing L24. Which agent handles it?',
     },
