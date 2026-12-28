@@ -110,8 +110,8 @@ function buildScreen({ type, company, lanes, demo: { screen: s }, timing: { sum 
       name(el);
       const body = add(el, '');
       const cover = hero(body, 'Welcome', s.headline || 'How can we help?');
-      cover.style.cssText = 'margin:42px 0;height:500px';
-      fit(cover.lastChild, cover.lastChild.clientWidth, 340);
+      cover.style.cssText = 'margin:32px 0;height:348px';
+      fit(cover.lastChild, cover.lastChild.clientWidth, 192);
       add(body, 'eyebrow', s.services.length ? 'Our services' : 'Your enquiry');
       for (const service of s.services.length ? s.services : ['Description', 'Preferences']) {
         const row = add(body, 'paper service', service);
@@ -119,10 +119,6 @@ function buildScreen({ type, company, lanes, demo: { screen: s }, timing: { sum 
       }
       const button = add(body, 'action', 'Enquire');
       press(button, 0.415);
-      tween(0.185, 0.095, (p) => {
-        const scroll = Math.max(260, el.scrollHeight - root.clientHeight + 80);
-        el.style.transform = 'translateY(' + -scroll * eOut(p) + 'px)';
-      });
       form(0.46);
       break;
     }
@@ -180,8 +176,18 @@ function buildScreen({ type, company, lanes, demo: { screen: s }, timing: { sum 
         s.headline || s.reference || 'How can we help?',
         'post',
       );
-      fit(post.lastChild, 768, 355);
-      if (s.reference && s.headline) add(post, 'eyebrow', s.reference);
+      const property = /\b(?:lettings|real estate|property|properties|apartments?|villas?)\b/i.test(
+        s.offer,
+      );
+      if (property) {
+        post.classList.add('property');
+        post.prepend($('#property-art').content.cloneNode(true));
+      }
+      fit(post.lastChild, post.lastChild.clientWidth, property ? 175 : 355);
+      if (s.reference && s.headline) {
+        const reference = add(post, 'eyebrow reference', s.reference);
+        fit(reference, reference.clientWidth, 54);
+      }
       const reply = add(el, 'reply');
       add(reply, 'muted', 'Direct message');
       add(reply, '', s.message);
@@ -221,8 +227,7 @@ function buildScreen({ type, company, lanes, demo: { screen: s }, timing: { sum 
   }
   for (const el of panels) {
     if (el.querySelector('.name')) fit(el.querySelector('.name'), 864, 110);
-    // Measure before the tracks hide or type any text. The web page scrolls instead.
-    if (type === 3 && el === panels[0]) continue;
+    // Keep the full action visible before the tap, even with wrapping service names.
     const height = el.scrollHeight;
     if (height > root.clientHeight) el.style.zoom = String(root.clientHeight / height);
   }

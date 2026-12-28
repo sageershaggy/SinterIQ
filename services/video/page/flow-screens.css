@@ -266,6 +266,38 @@
 .post .headline {
   font-size: 74px;
 }
+.scene .property {
+  background: #102a35;
+  padding: 0 38px 34px;
+  gap: 26px;
+  height: auto;
+  justify-content: flex-start;
+}
+.property:before,
+.property:after {
+  display: none;
+}
+.property svg {
+  width: calc(100% + 76px);
+  margin: 0 -38px;
+}
+.property .headline {
+  font-size: 52px;
+  line-height: 1.12;
+}
+.property .eyebrow:not(.reference) {
+  position: absolute;
+  top: 30px;
+  left: 32px;
+  max-width: 86%;
+  background: #102a35;
+  padding: 10px 20px;
+  border-radius: 10px;
+}
+.property .reference {
+  border-top: 2px solid #ffffff45;
+  padding-top: 10px;
+}
 .scene .reply {
   margin: 0 0 0 auto;
   max-width: 800px;

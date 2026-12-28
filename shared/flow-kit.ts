@@ -2,6 +2,8 @@ export const shotIds = ['s1', 's3', 's4', 's5'] as const;
 export type ShotId = (typeof shotIds)[number];
 export const isFlow = (id: ShotId) => id === 's1' || id === 's4';
 export const uploadLimit = 50_000_000;
+// The two voice-over captions allow a longer phrase than the on-camera dialogue.
+export const flowNarrationLimit = 58;
 export const flowLogoLimit = 200 * 1024; // Maximum stored PNG in brand-logo.ts.
 export const assemblyFailure =
   'The video could not be assembled. Try again; if it fails again, tell the Manager.';

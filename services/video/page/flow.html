@@ -116,16 +116,16 @@
   #end .foot{font-size:38px;line-height:1.35;color:rgba(255,255,255,.72);max-width:900px}
 
   #ovl{gap:14px}
-  #ovl .chip{line-height:61px;letter-spacing:.006em}
-  #ovl .dram{background:rgba(0,0,0,.765);padding:0 18px 4px;line-height:64px;border-radius:12px;width:328px}
+  #ovl .chip{line-height:61px;letter-spacing:.008em}
+  #ovl .dram{background:rgba(0,0,0,.765);padding:2px 18px;line-height:64px;border-radius:12px;width:328px;letter-spacing:-.006em}
   #l3{background:rgba(0,0,0,.78);border-radius:0 14px 14px 0;width:508px;height:151px;padding:9px 0 0 22px}
   #l3 .n{font-weight:700}
   #closeLogo{position:absolute;top:430px;left:280px;width:520px}
   #cta div{width:760px;height:196px;padding-inline:20px;white-space:nowrap}
   #end .plate{color:var(--ink);font-weight:800;font-size:60px;line-height:1.1;max-width:960px}
   #end .plate img{max-height:210px;object-fit:contain}
-  #end .foot{color:#BCBCBD}
-  #end.hide ~ #cta div{box-shadow:none}
+  #end .foot{color:#BCBCBD;white-space:nowrap}
+  #cta div{box-shadow:none}
   #sum .row:has(+.next){border-bottom:0}
   #band .t,#ovl .chip{white-space:nowrap}
   #hdr .nm b{overflow-wrap:anywhere}
@@ -143,7 +143,7 @@
   .bub .reply+.meta{position:absolute;right:30px;bottom:25px}
   .bub.in.typing{width:auto}
   #sum .ic .imgic{transform:scale(.95)}
-  #cap .box{background:rgba(0,0,0,.863);padding-block:15px 23px;line-height:70px;font-weight:680}
+  #cap .box{background:rgba(0,0,0,.863);padding-block:13px 25px;line-height:70px;font-weight:685}
   #cap .who{line-height:48px}
 </style>
 </head>
@@ -195,6 +195,44 @@
 <template id="pdf"><div class="ic"><div class="pdf" style="width:66px;height:80px;font-size:20px;padding-bottom:10px">PDF</div></div></template>
 <template id="car"><div class="ic round" style="background:#E9EEF1"><svg width="50" height="50" viewBox="0 0 24 24"><path d="M3.5 16.5v-3.2l1.8-4.6A2 2 0 0 1 7.2 7.4h9.6a2 2 0 0 1 1.9 1.3l1.8 4.6v3.2z" fill="none" stroke="#33434D" stroke-width="1.9" stroke-linejoin="round"/><circle cx="7.5" cy="16.8" r="1.8" fill="#33434D"/><circle cx="16.5" cy="16.8" r="1.8" fill="#33434D"/></svg></div></template>
 <template id="detail"><div class="ic round" style="background:#E9EEF1"><svg width="46" height="46" viewBox="0 0 24 24" stroke="#33434D" stroke-width="2" fill="none"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></div></template>
+<!-- Fixed artwork for a fictional property listing. All copy is inserted as text. -->
+<template id="property-art">
+  <svg viewBox="0 0 860 405" aria-hidden="true">
+    <defs>
+      <linearGradient id="dusk" x2="0" y2="1">
+        <stop stop-color="#76bdc8"/><stop offset="1" stop-color="#ffe2a0"/>
+      </linearGradient>
+      <pattern id="glass" width="54" height="140" patternUnits="userSpaceOnUse">
+        <rect width="54" height="140" fill="#265265"/><rect x="4" width="4" height="140" fill="#152d3e"/>
+        <path d="M8 120L54 20V0L8 100Z" fill="#49919b"/>
+      </pattern>
+      <g id="palm" fill="#123c40">
+        <path d="M-9 204Q19 100 0 0Q36 80 9 204Z"/>
+        <path d="M0 0Q-65-70-137 12Q-66-12 0 9Q-87-5-85 94Q-53 34 0 9Q74 22 103 78Q116-8 0 0Q60-35 133-7Q92-79 0-7Q25-69 72-84Q-2-88-5-14Q-36-82-93-65Q-38-45 0 0"/>
+      </g>
+    </defs>
+    <rect width="860" height="405" fill="url(#dusk)"/>
+    <circle cx="679" cy="104" r="77" fill="#ffe474"/>
+    <path fill="#699ba1" d="M0 300V183H72V256H129V209H171V280H710V241H744V136H778V199H837V161H860V360H0Z"/>
+    <path fill="#c48055" d="M161 202L411 73L686 150V328H161Z"/>
+    <path fill="#fdf3de" d="M333 68H635V234H333Z"/>
+    <path fill="url(#glass)" d="M358 96H617V229H358Z"/>
+    <path fill="#f6b660" d="M367 96H414V223H367ZM530 96H552V223H530Z"/>
+    <path fill="#965439" d="M333 68L203 132V237H333Z"/>
+    <path fill="#ffe3b6" d="M180 130L323 54H668V78H323L180 151Z"/>
+    <path fill="#102a35" d="M179 243H730V343H179Z"/>
+    <path fill="url(#glass)" d="M298 234H677V336H298Z"/>
+    <path fill="#f6b660" d="M401 234H450V333H401ZM561 234H620V333H561Z"/>
+    <path fill="#fff1d6" d="M108 209H757V238H108ZM158 231H182V336H158ZM687 231H721V336H687Z"/>
+    <path fill="none" stroke="#142d38" stroke-width="6" d="M303 209V167H664V209M361 168V209M454 168V209M553 168V209"/>
+    <path fill="#d89969" d="M0 330H860V405H0Z"/>
+    <path fill="#307787" d="M143 357H761L860 405H0Z"/>
+    <path fill="none" stroke="#9cd8ca" stroke-width="6" d="M232 373H447M473 389H721M599 371H676M130 398H282"/>
+    <use href="#palm" transform="translate(98 165) scale(.9)"/>
+    <use href="#palm" transform="translate(793 115) scale(1.25)"/>
+    <path fill="#102a35" d="M0 281Q64 229 91 304Q125 270 147 315Q206 259 254 349H0ZM860 250Q807 254 796 302Q744 257 725 321Q678 305 650 349H860Z"/>
+  </svg>
+</template>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -421,7 +459,7 @@ window.render = (id, frame, caption) => {
     const who = {s1:firstSpeaker,s3:'Humaira · voice-over',s4:demo.staffRole,s5:'Humaira'};
     add(box, 'who', who[id], 'span');
     const words = add(box, '', caption.replaceAll('-', '‑'));
-    words.style.letterSpacing = 'normal';
+    words.style.letterSpacing = '.003em';
     fit(words, 884, 140);
   }
 };

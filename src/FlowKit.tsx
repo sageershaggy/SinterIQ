@@ -460,7 +460,8 @@ export function FlowKitPanel({
           <p>{kit.story}</p>
           {kit.review?.draftOnly && (
             <Alert>
-              Draft only. Run Company DNA and make a kit with a supported task before assembly.
+              Draft only. Check the website evidence and intake answers, then make a new kit before
+              assembly.
             </Alert>
           )}
           {kit.review && (

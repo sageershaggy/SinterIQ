@@ -8,6 +8,7 @@ import {
   isFlow,
   uploadLimit,
   flowLogoLimit,
+  flowNarrationLimit,
   inputChannels,
   relativeDates,
   calendarDate,
@@ -211,7 +212,7 @@ export async function assembleFlow(job, input, signal, env) {
         (t.last === undefined || finite(t.last, 0, 20)) &&
         Array.isArray(t.captions) &&
         t.captions.length === (i === 3 ? 3 : 2) &&
-        t.captions.every((c) => text(c, i === 3 ? 92 : 50)),
+        t.captions.every((c) => text(c, i === 3 ? 92 : i === 1 ? flowNarrationLimit : 50)),
     );
     check(text(t.data, 4 * Math.ceil(uploadLimit / 3)));
     const bytes = Buffer.from(t.data, 'base64');
