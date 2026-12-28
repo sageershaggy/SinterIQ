@@ -12,6 +12,7 @@ import { schemaGuard } from '../services/agy-bridge/input';
 import { modelFor, ModelAccessError, parseAgyOutput } from '../services/agy-bridge/agy';
 import { activeCompany, undoAudit } from '../server/audit-company';
 import {
+  auditPrompt,
   combineReaders,
   readerSchema,
   readerText,
@@ -19,6 +20,7 @@ import {
   type ReaderInput,
 } from '../server/audit-reader';
 import { createAuditRunner, configureAudit, auditProgress } from '../server/audit-runner';
+import { installDataAuditSchema } from '../server/data-audit-schema';
 import { repairBatchSql, repairKeySql } from '../server/audit-rechecks';
 import { auditRepairNote, currentCheck } from '../server/company-check';
 import { checkByPerson, recordCompanyCheck } from '../server/record-company-check';
@@ -28,7 +30,8 @@ import { saveProjectAi } from '../server/project-ai';
 import { poolOf, restAfter, worked } from '../server/worker-pool';
 import { pauseAll, setWorkerControl, workerName } from '../server/worker-controls';
 import { readerWait, refreshReaders } from '../server/audit-workers';
-import { noteWeekly, forgetWeekly } from '../server/weekly-keep';
+import { heldBack, noteWeekly, forgetWeekly, weeklyBlocked } from '../server/weekly-keep';
+import { defaultKeepWeekly } from '../shared/weekly-keep';
 import { fixture } from './unavailable-fixture';
 
 const email = 'desk@workshop-tools.de';
@@ -653,7 +656,7 @@ test('unavailable, capped, reserved, paused or held workers and people waiting s
   assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
 });
 
-test('an explicit zero weekly keep still protects the project reserve', async (t) => {
+test('audit keep is independent of active and remembered bulk holds, even after a live edit', async (t) => {
   const { db, state, add, runner, begin } = await setup(t);
   await add();
   db.exec(`INSERT INTO bulk_imports(id,project_id,owner_id,config,zone) VALUES(1,1,1,'{}','UTC');
@@ -661,13 +664,185 @@ test('an explicit zero weekly keep still protects the project reserve', async (t
     VALUES(1,1,1,'{"keep_weekly":{"workers":{"agy":0}}}','[]','running',1,1)`);
   state.week = 0.25;
   await begin();
+  const keep = (agy: number) =>
+    configureAudit(db, { config: { workers: ['agy'], keep_weekly: { workers: { agy } } } });
+  keep(0);
   await runner.runNext();
   assert.match(auditProgress(db).waiting, /weekly team reserve/);
   assert.equal(state.reads, 0);
   state.week = 0.4;
   poolOf(db).looks.clear();
+  keep(20);
+  await runner.runNext();
+  assert.match(auditProgress(db).waiting, /weekly hold \(20% kept\)/);
+  assert.equal(state.reads, 0);
+  assert.ok(heldBack(db, 'agy', 35, Date.now(), 30, true));
+  db.exec(
+    `UPDATE bulk_import_runs SET config='{"keep_weekly":{"workers":{"agy":35}}}' WHERE project_id=1`,
+  );
+  keep(0);
+  assert.ok(weeklyBlocked(db, 'agy', Date.now()));
   await runner.runNext();
   assert.equal(auditProgress(db).checked, 1);
+  assert.ok(weeklyBlocked(db, 'agy', Date.now()));
+});
+
+async function codexReader(t: TestContext, db: DB, extra = false) {
+  const state = {
+    calls: [] as {
+      op: string;
+      system: string;
+      schema: unknown;
+      input: { parts: { text: string }[] };
+    }[],
+    model: 'gpt-6-luna',
+    refusal: false,
+    used: 0,
+  };
+  const server = createServer(async (req, res) => {
+    const send = (value: object, status = 200) =>
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+    if (req.url === '/health')
+      return send({
+        auth: 'signed_in',
+        healthy: true,
+        auditReaders: true,
+        slots: 2,
+        usage: {
+          weekly: {
+            used: state.used,
+            observedAt: now(),
+            resetsAt: new Date(Date.now() + 86400000).toISOString(),
+          },
+        },
+      });
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const job = JSON.parse(body);
+    if (job.op !== 'audit_codex') return send({ error: 'bad_request' }, 400);
+    if (req.url === '/imt/lease') return send({ lease: 'c'.repeat(64) });
+    state.calls.push(job);
+    if (state.refusal) return send({ error: 'agy_failed', modelUnavailable: true }, 502);
+    const id = Number(/RECORD (\d+)/.exec(job.input.parts[0].text)?.[1]);
+    send({
+      model: state.model,
+      data: good(id),
+      usage: { input: 50, output: 10, thinking: 0, cache_read: 0 },
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+  const token = 'b'.repeat(64);
+  if (extra)
+    writeFileSync(
+      join(dirname(db.name), 'bridge-containers.json'),
+      JSON.stringify([{ key: 'codex-2', url, token }]),
+    );
+  else Object.assign(process.env, { CODEX_BRIDGE_URL: url, CODEX_BRIDGE_TOKEN: token });
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+    delete process.env.CODEX_BRIDGE_URL;
+    delete process.env.CODEX_BRIDGE_TOKEN;
+  });
+  return state;
+}
+
+test('Codex takes the first reading at the Claude weekly limit and cannot double as the second', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const codex = await codexReader(t, db);
+  const extra = await codexReader(t, db, true);
+  const url = process.env.AGY_BRIDGE_URL!;
+  writeFileSync(
+    join(dirname(db.name), 'claude-containers.json'),
+    JSON.stringify([{ url, token: 'a'.repeat(64) }]),
+  );
+  state.week = 0;
+  const saved = { ...readerWait };
+  t.after(() => {
+    Object.assign(readerWait, saved);
+  });
+  Object.assign(readerWait, { pollMs: 10, maxMs: 3000 });
+  const id = await add();
+  await begin();
+  const running = runner.runNext();
+  await until(() => auditProgress(db).waiting.includes('Second reader'));
+  assert.match(auditProgress(db).waiting, /weekly limit/);
+  assert.equal(codex.calls.length, 1);
+  assert.equal(extra.calls.length, 0);
+  assert.equal(codex.calls[0].system, auditPrompt);
+  assert.deepEqual(codex.calls[0].schema, readerSchema({ ...input, id, answers: [] }));
+  assert.equal(activeCompany(db, 1, id)!.check_id, null);
+  assert.equal(auditProgress(db).working, 1);
+  configureAudit(db, { config: { workers: ['agy'] } });
+  state.week = 1;
+  poolOf(db).looks.clear();
+  await running;
+  assert.deepEqual(state.ops, ['audit_sonnet']);
+  assert.equal(codex.calls.length, 1);
+  assert.equal(extra.calls.length, 0);
+  assert.equal(auditProgress(db).checked, 1);
+  const models = ['agy/codex-gpt-6-luna', 'agy/claude-sonnet-5-5'];
+  const journal = db
+    .prepare('SELECT undo_json FROM audit_journal WHERE project_id=1 AND lead_id=?')
+    .pluck()
+    .get(id) as string;
+  assert.deepEqual(JSON.parse(journal).models, models);
+  assert.deepEqual(
+    currentCheck(db, { project_id: 1, id }).evidence.map((e) => e.model),
+    models.flatMap((m) => [m, m]),
+  );
+});
+
+test('an extra Codex bridge can read second after a worker edit, with the same blind input', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const extra = await codexReader(t, db, true);
+  extra.model = 'default';
+  await add();
+  await begin();
+  configureAudit(db, { config: { workers: ['agy'] } });
+  state.afterFirst = () => configureAudit(db, { config: { workers: ['codex-2'] } });
+  await runner.runNext();
+  assert.deepEqual(state.ops, ['audit_sonnet']);
+  assert.equal(extra.calls.length, 1);
+  assert.equal(extra.calls[0].input.parts[0].text, state.prompts[0]);
+  assert.equal(auditProgress(db).checked, 1);
+});
+
+test('a second bridge claiming the first model never produces a check', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const extra = await codexReader(t, db, true);
+  extra.model = 'claude-sonnet-5-5';
+  await add();
+  await begin();
+  configureAudit(db, { config: { workers: ['agy'] } });
+  state.afterFirst = () => configureAudit(db, { config: { workers: ['codex-2'] } });
+  await runner.runNext();
+  assert.match(auditProgress(db).waiting, /Unexpected audit model/);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+  assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 0);
+  assert.equal(db.prepare('SELECT count(*) FROM audit_journal').pluck().get(), 0);
+});
+
+test('Codex weekly exhaustion and model refusal wait without spending attempts', async (t) => {
+  const { db, runner, add, begin } = await setup(t);
+  const codex = await codexReader(t, db);
+  await add();
+  await begin();
+  configureAudit(db, { config: { workers: ['codex'], keep_weekly: { percent: 0 } } });
+  codex.used = 100;
+  await runner.runNext();
+  assert.match(auditProgress(db).waiting, /weekly limit/);
+  assert.equal(codex.calls.length, 0);
+  codex.used = 0;
+  codex.refusal = true;
+  poolOf(db).looks.clear();
+  await runner.runNext();
+  await runner.runNext();
+  assert.equal(codex.calls.length, 1);
+  assert.match(auditProgress(db).waiting, /model access/);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+  assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 0);
 });
 
 test('only project 1 runs by default, and the Manager may switch one paused project at a time', async (t) => {
@@ -807,6 +982,27 @@ test('a later run can hold and undo the same redirect again without losing the f
     );
   }
 });
+test('the config migration preserves the audit lease and existing saved choices on reinstall', (t) => {
+  const { db } = fixture(t);
+  db.exec(
+    "ALTER TABLE audit_control DROP COLUMN config; UPDATE audit_control SET running=1, owner='active',cursor=19",
+  );
+  installDataAuditSchema(db);
+  assert.deepEqual(auditProgress(db).config, {
+    workers: null,
+    keep_weekly: { percent: defaultKeepWeekly },
+  });
+  const config = { workers: ['agy'], keep_weekly: { percent: 0 } };
+  configureAudit(db, { config });
+  installDataAuditSchema(db);
+  assert.deepEqual(auditProgress(db).config, config);
+  assert.deepEqual(db.prepare('SELECT running,owner,cursor FROM audit_control').get(), {
+    running: 1,
+    owner: 'active',
+    cursor: 19,
+  });
+});
+
 test('Manager controls reject invalid concurrency, support pause and refuse View as', async (t) => {
   const { app, db } = fixture(t);
   const path = '/api/settings/data-audit';
@@ -817,7 +1013,22 @@ test('Manager controls reject invalid concurrency, support pause and refuse View
   };
   const put = (body: object) => request(app).put(path).set(headers).send(body);
   await put({ ...start, at_once: 5 }).expect(400);
+  assert.deepEqual(auditProgress(db).config, {
+    workers: null,
+    keep_weekly: { percent: defaultKeepWeekly },
+  });
+  for (const config of [
+    { workers: [] },
+    { workers: ['agy', 'agy'] },
+    { workers: ['computer'] },
+    { keep_weekly: { workers: { codex: 91 } } },
+    { keep_weekly: { percent: -1 } },
+  ])
+    await put({ config }).expect(400);
+  const config = { workers: ['agy', 'codex-2'], keep_weekly: { percent: 20, workers: { agy: 0 } } };
+  await put({ config }).expect(200);
   await put(start).expect(200);
+  assert.deepEqual(auditProgress(db).config, config);
   await put({ ...start, running: false }).expect(200);
   assert.equal(auditProgress(db).running, false);
   db.prepare(
@@ -826,6 +1037,7 @@ test('Manager controls reject invalid concurrency, support pause and refuse View
   db.exec('UPDATE sessions SET view_as_account_id=2');
   await request(app).get(path).set(headers).expect(403);
   await put(start).expect(403);
+  await put({ config }).expect(403);
 });
 
 async function until(test: () => boolean, timeout = 5000) {

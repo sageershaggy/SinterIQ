@@ -11,7 +11,15 @@ import {
 } from './audit-company';
 import { combineReaders } from './audit-reader';
 import { auditRechecks, repairPriority } from './audit-rechecks';
-import { askReaders, AuditWait, freeReaders, LostReply, refreshReaders } from './audit-workers';
+import {
+  askReaders,
+  auditConfig,
+  AuditWait,
+  freeReaders,
+  LostReply,
+  readerConfig,
+  refreshReaders,
+} from './audit-workers';
 import { adminOnly } from './auth';
 import { AiUnavailable } from './ai-dispatch';
 import { companyCheckedSql } from './company-check';
@@ -46,11 +54,18 @@ const settings = z.strictObject({
   running: z.boolean(),
   at_once: z.int().min(1).max(4),
   project_id: z.int().positive().optional(),
+  config: auditConfig.optional(),
 });
+const configure = z.union([settings, z.strictObject({ config: auditConfig })]);
 
 export function configureAudit(db: DB, body: unknown) {
-  const { running, at_once, project_id } = settings.parse(body);
+  const change = configure.parse(body);
   db.transaction(() => {
+    if (change.config)
+      db.prepare('UPDATE audit_control SET config=? WHERE id=1').run(JSON.stringify(change.config));
+    // A worker edit must never replay a stale pause/start or invalidate an in-flight lease.
+    if (!('running' in change)) return;
+    const { running, at_once, project_id } = change;
     const c = control(db);
     const project = project_id ?? c.project_id;
     if (project !== c.project_id && c.running)
@@ -120,6 +135,7 @@ export function auditProgress(db: DB): AuditProgress {
   const speed =
     c.running && !filling && recent && now > since ? (recent * 3600000) / (now - since) : null;
   return {
+    config: readerConfig(db),
     project_id: c.project_id,
     projects: db
       .prepare('SELECT id,name FROM projects WHERE archived_at IS NULL ORDER BY name,id')
@@ -327,8 +343,11 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
         else {
           step = 'The readers could not verify all evidence. Review the website and DNA.';
           const pair = await askReaders(db, secrets, p, data.input, active, unchanged, waiting);
-          const combined = combineReaders(data.input, ...pair);
-          outcome = { reading: { data, result: combined }, reason: combined.reason };
+          const combined = combineReaders(data.input, ...pair.readings);
+          outcome = {
+            reading: { data, result: combined, models: pair.models },
+            reason: combined.reason,
+          };
         }
       }
     } catch (e) {
@@ -471,7 +490,9 @@ export function installAuditRunner(app: Express, db: DB, secrets: Secrets, enabl
         null,
         req.user.name,
         'audit.configure',
-        `Data audit ${req.body.running ? 'started' : 'paused'}, ${req.body.at_once} at once.`,
+        req.body.running === undefined
+          ? 'Data audit workers updated.'
+          : `Data audit ${req.body.running ? 'started' : 'paused'}, ${req.body.at_once} at once.`,
         req.user.id,
       );
     }).immediate();

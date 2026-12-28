@@ -984,7 +984,7 @@ export function AiWorkers() {
         <h2 id="workers-title">AI workers</h2>
       </div>
       <PageHelp id="settings:ai-workers" role="admin" compact />
-      <DataAudit />
+      <DataAudit view={view} />
       {loadError && <Alert>{loadError}</Alert>}
       {!view && !loadError && <Spinner text="Loading AI workers…" />}
       {!dialog && busy && busy !== progress.add && <Spinner text={busy} />}

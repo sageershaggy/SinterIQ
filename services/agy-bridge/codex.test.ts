@@ -79,11 +79,11 @@ async function setup(t: TestContext, env: NodeJS.ProcessEnv = { BRIDGE_ENGINE: '
   });
   const client = request(server);
   const health = () => client.get('/health').auth(prod, { type: 'bearer' });
-  const lease = (token = prod) =>
+  const lease = (token = prod, op = job.op) =>
     client
       .post('/imt/lease')
       .auth(token, { type: 'bearer' })
-      .send({ op: job.op, reserve: { weekly: 0.9, fiveHour: 0.9 } });
+      .send({ op, reserve: { weekly: 0.9, fiveHour: 0.9 } });
   const run = (lease: string, extra = {}) =>
     client
       .post('/imt/run')
@@ -139,6 +139,33 @@ test('Codex admits unknown quota, passes ordered stdin and a schema, and uses th
   assert.equal(body.model, 'gpt-5.4');
   assert.equal(body.quota, null);
   assert.deepEqual(await readdir(b.jobs), []);
+});
+
+test('Codex advertises its audit reader, uses the DNA model and separates refusals from bad replies', async (t) => {
+  const b = await setup(t, {
+    BRIDGE_ENGINE: 'codex',
+    CODEX_MODEL: 'gpt-6-sol',
+    CODEX_TASK_MODELS: 'dna=gpt-6-luna',
+  });
+  const op = 'audit_codex';
+  const read = async () => {
+    const { lease } = (await b.lease(prod, op).expect(200)).body;
+    return b.run(lease, { op, schema: { type: 'object' } });
+  };
+  assert.equal((await b.health()).body.auditReaders, true);
+  await b.lease(prod, 'audit_sonnet').expect(400);
+  b.fake.run = async () => success('{"id":42}');
+  const result = await read();
+  assert.equal(result.body.model, 'gpt-6-luna');
+  assert.deepEqual(result.body.data, { id: 42 });
+  b.fake.run = async () => success('invalid');
+  assert.equal((await read()).body.modelUnavailable, false);
+  b.fake.run = async () =>
+    JSON.stringify({ type: 'turn.failed', error: { message: 'Unknown model' } });
+  assert.equal((await read()).body.modelUnavailable, true);
+  b.fake.run = async () =>
+    JSON.stringify({ type: 'turn.failed', error: { message: 'Usage limit reached' } });
+  assert.equal((await read()).body.error, 'quota_exhausted');
 });
 
 test('default Codex model returns text with CLI and bridge secrets removed', async (t) => {

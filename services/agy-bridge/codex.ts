@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { modelAccessError } from './agy.ts';
 import { type CliMetrics, runCli, tokens } from './cli.ts';
 import type { Input } from './input.ts';
 
@@ -43,10 +44,12 @@ export function codexPrompt(system: string, input: Input) {
 }
 
 export class CodexFailure extends Error {
+  readonly modelUnavailable: boolean;
   readonly code: 'quota_exhausted' | 'signed_out' | 'agy_failed';
 
   constructor(message: string) {
     super('Codex failed');
+    this.modelUnavailable = modelAccessError.test(message);
     this.code = /usage limit|rate limit|\b429\b|quota/i.test(message)
       ? 'quota_exhausted'
       : /login|unauthorized|\b401\b|not logged in/i.test(message)
@@ -68,7 +71,8 @@ export function parseCodexOutput(stdout: string, requireSchema: boolean) {
       // Codex also reports each dropped connection here, then connects again and finishes the answer.
       // So this counts only when no answer follows. The most specific reason is kept.
       const next = new CodexFailure(typeof message === 'string' ? message : '');
-      if (!failure || next.code !== 'agy_failed') failure = next;
+      if (!failure || next.code !== 'agy_failed' || (failure.code === 'agy_failed' && next.modelUnavailable))
+        failure = next;
       failed ||= event.type === 'turn.failed';
     }
     if (event.type === 'item.completed' && event.item?.type === 'agent_message')
@@ -97,7 +101,7 @@ export function parseCodexOutput(stdout: string, requireSchema: boolean) {
 }
 
 type Window = { used: number; resetsAt: string; observedAt: string };
-/** Percent used of each ChatGPT limit, for the AI workers page. Never used to admit work. */
+/** Percent used of each ChatGPT limit, for AI workers and audit admission. */
 export type CodexUsage = { fiveHour: Window | null; weekly: Window | null };
 
 export const rateLimitArgs = ['app-server'];

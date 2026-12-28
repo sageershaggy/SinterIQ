@@ -226,8 +226,14 @@ export async function collectAudit(db: DB, l: Company, transport: Transport = {}
 
 type Data = NonNullable<Awaited<ReturnType<typeof collectAudit>>['data']>;
 type Result = ReturnType<typeof combineReaders>;
-type Outcome = { reason: string; move?: string; reading?: { data: Data; result: Result } };
+type Models = readonly [string, string];
+type Outcome = {
+  reason: string;
+  move?: string;
+  reading?: { data: Data; result: Result; models: Models };
+};
 type Journal = {
+  models?: Models;
   added: number[];
   retired: number[];
   before: ReturnType<typeof sightings>;
@@ -237,14 +243,21 @@ type Journal = {
   replaced: boolean;
 };
 
-function appendRun(db: DB, l: Company, original: number, ids: number[], answers: Answer[]) {
+function appendRun(
+  db: DB,
+  l: Company,
+  original: number,
+  ids: number[],
+  answers: Answer[],
+  models: Models,
+) {
   const insert = db
     .prepare(
       `INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,website_issue,provider,model,created_by,created_at)
- SELECT project_id,lead_id,?,questions_json,'','agy','agy/claude-audit','Data audit',? FROM dna_runs
+ SELECT project_id,lead_id,?,questions_json,'','agy',?,'Data audit',? FROM dna_runs
  WHERE project_id=? AND lead_id=? AND id=?`,
     )
-    .run(JSON.stringify(ids), now(), l.project_id, l.id, original);
+    .run(JSON.stringify(ids), models.join(' + '), now(), l.project_id, l.id, original);
   if (!insert.changes) throw Error('Missing DNA');
   const run = Number(insert.lastInsertRowid);
   insertDnaAnswers(db, run, answers);
@@ -286,6 +299,7 @@ export function applyAudit(db: DB, l: Company, outcome: Outcome) {
   const { project_id: p, id } = l;
   const base = { project_id: p, lead_id: id, method: 'reader' as const };
   const journal: Journal = {
+    models: outcome.reading?.models,
     added: [],
     retired: [],
     before: [],
@@ -299,6 +313,7 @@ export function applyAudit(db: DB, l: Company, outcome: Outcome) {
     const {
       data: { fresh, stamp },
       result,
+      models,
     } = outcome.reading;
     const previous = sources(db, l);
     journal.before = sightings(db, l);
@@ -338,14 +353,15 @@ export function applyAudit(db: DB, l: Company, outcome: Outcome) {
         };
       });
       if (answerContent(answers) !== answerContent(answersOf(db, l))) {
-        run = appendRun(db, l, run, ids, answers);
+        run = appendRun(db, l, run, ids, answers, models);
         journal.replaced = true;
       }
     }
     if (!reason) {
       const recipients = result.recipients.filter((e) => provenAddress(db, l, e, stamp));
-      const evidence = result.readings.flatMap((r) =>
+      const evidence = result.readings.flatMap((r, reader) =>
         [r.site, r.country].map(({ src, quote }, i) => ({
+          model: models[reader],
           field: i ? ('country' as const) : ('website' as const),
           url: fresh[src - 1].url,
           source_id: resolve(src, quote),

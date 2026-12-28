@@ -729,6 +729,77 @@ test('audit progress still renders before the server reports re-checks after rep
   assert.match(ui.text(), /Re-checks after repair\s*2 done \/ 3 pending/);
 });
 
+test('audit worker picks and keep percentages survive polls and save independently while running', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  Object.defineProperty(globalThis, 'document', { value: page, configurable: true });
+  const codex: Worker = {
+    ...worker,
+    key: 'codex',
+    kind: 'codex',
+    name: 'Codex',
+    usual_name: 'Codex',
+    id: 'codex',
+  };
+  const calls: unknown[] = [];
+  const progress = {
+    project_id: 1,
+    projects: [{ id: 1, name: 'Example' }],
+    running: true,
+    at_once: 2,
+    stages: [],
+    total: 2,
+    done: 0,
+    queued: 1,
+    checked: 0,
+    held: 0,
+    failed: 0,
+    working: 1,
+    today: 0,
+    companies_per_hour: null,
+    config: { workers: null, keep_weekly: { percent: 20 } },
+  };
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit = {}) => {
+    if (url !== '/api/settings/data-audit')
+      return Response.json({ ...view, workers: [worker, codex] });
+    if (options.method === 'PUT') {
+      const body = JSON.parse(String(options.body));
+      calls.push(body);
+      progress.config = body.config;
+    }
+    return Response.json(progress);
+  });
+  const ui = mountAiWorkers();
+  t.after(() => {
+    ui.unmount();
+    Reflect.deleteProperty(globalThis, 'document');
+  });
+  await settle();
+  const field = () =>
+    ui.findAll((n) => n.props['aria-label'] === 'Claude 2 percent of the week to keep')[0];
+  const picks = () => ui.findAll((n) => n.tag === 'input' && n.props.type === 'checkbox');
+  assert.deepEqual(
+    picks().map((n) => n.props.checked),
+    [true, true],
+  );
+  assert.equal(field().props.value, 20);
+  field().props.onChange({ target: { valueAsNumber: 0 } });
+  picks()[1].props.onChange({ target: { checked: false } });
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.equal(field().props.value, 0);
+  assert.equal(picks()[1].props.checked, false);
+  ui.findAll((n) => n.tag === 'form' && n.props.className === 'bulk-editor')[0].props.onSubmit({
+    preventDefault: noop,
+  });
+  await settle();
+  assert.deepEqual(calls, [
+    { config: { workers: ['claude-2'], keep_weekly: { percent: 20, workers: { 'claude-2': 0 } } } },
+  ]);
+  assert.equal(field().props.value, 0);
+  assert.match(ui.text(), /Running/);
+});
+
 test('unsaved worker name is kept over a refresh, Enter/form submission saves it, and duplicate errors show on the page', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const page = Object.assign(new EventTarget(), { hidden: false });

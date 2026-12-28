@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { repairStep, type AuditProgress } from '../shared/data-audit';
+import type { View } from '../shared/ai-workers';
+import { repairStep, type AuditConfig, type AuditProgress } from '../shared/data-audit';
+import { keptFor } from '../shared/weekly-keep';
 import { api, json } from './api';
 import { BulkCounts, BulkProgress } from './BulkProgress';
 import { formatCount } from './LeadLibrary';
 import { ActionWithTip, Alert, InfoTip, Spinner } from './ui';
 import { useViewAs } from './viewAsContext';
+import { WorkerName, renderWeeklyKeepField } from './WorkerFields';
 
 const path = '/settings/data-audit';
 
@@ -15,12 +18,113 @@ async function requestProgress(options: RequestInit) {
   return progress;
 }
 
-export function DataAudit() {
+export function DataAudit({ view }: { view?: View } = {}) {
   const { viewAs } = useViewAs();
-  return viewAs ? null : <AuditCard />;
+  return viewAs ? null : <AuditCard view={view} />;
 }
 
-function AuditCard() {
+function AuditWorkers({
+  view,
+  data,
+  saving,
+  save,
+}: {
+  view: View;
+  data: AuditProgress;
+  saving: boolean;
+  save: (config: AuditConfig) => Promise<boolean>;
+}) {
+  const [draft, edit] = useState<AuditConfig>();
+  const config = draft ?? data.config;
+  const workers = view.workers.filter((w) => w.kind !== 'computer' && w.state !== 'removing');
+  const selected = workers.filter((w) => !config.workers || config.workers.includes(w.key));
+  const keep = config.keep_weekly;
+  const validPercent = (n?: number) => n !== undefined && Number.isInteger(n) && n >= 0 && n <= 90;
+  const valid = selected.length > 0 && selected.every((w) => validPercent(keptFor(keep, w.key)));
+  function toggle(key: string, checked: boolean) {
+    const keys = selected.map((w) => w.key);
+    const next = checked ? [...keys, key] : keys.filter((k) => k !== key);
+    edit({ ...config, workers: next.length === workers.length ? null : next });
+  }
+  async function submit() {
+    if (!valid || !draft) return;
+    const overrides = Object.fromEntries(
+      Object.entries(keep.workers ?? {}).filter(
+        ([key, n]) => workers.some((w) => w.key === key) && validPercent(n),
+      ),
+    );
+    if (
+      await save({
+        workers: config.workers && selected.map((w) => w.key),
+        keep_weekly: { ...keep, workers: overrides },
+      })
+    )
+      edit(undefined);
+  }
+  return (
+    <form
+      className="bulk-editor"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <fieldset disabled={saving}>
+        <legend>Audit workers</legend>
+        <p>Changes apply to the next reading. Each company needs two different models.</p>
+        {workers.map((worker) => (
+          <div className="bulk-row bulk-worker" key={worker.id}>
+            <label className="bulk-choice">
+              <input
+                type="checkbox"
+                checked={selected.includes(worker)}
+                onChange={(e) => toggle(worker.key, e.target.checked)}
+              />
+              <WorkerName worker={worker} view={view} />
+            </label>
+            {selected.includes(worker) &&
+              renderWeeklyKeepField({
+                shown: worker,
+                name: worker.name,
+                project: data.project_id,
+                percent: keptFor(keep, worker.key),
+                onChange: (percent) =>
+                  edit({
+                    ...config,
+                    keep_weekly: { ...keep, workers: { ...keep.workers, [worker.key]: percent } },
+                  }),
+              })}
+          </div>
+        ))}
+        {!selected.length ? (
+          <p>Choose at least one audit worker.</p>
+        ) : (
+          selected.every((w) => w.kind === 'codex') && (
+            <p>Select agy or Claude too so a second model can read each company.</p>
+          )
+        )}
+        <div className="bulk-row">
+          <ActionWithTip id="settings.audit_workers">
+            <button
+              className="button secondary"
+              type="submit"
+              disabled={!draft || !valid || saving}
+            >
+              Save audit workers
+            </button>
+          </ActionWithTip>
+          {draft && (
+            <button type="button" className="button secondary" onClick={() => edit(undefined)}>
+              Discard changes
+            </button>
+          )}
+        </div>
+      </fieldset>
+    </form>
+  );
+}
+
+function AuditCard({ view }: { view?: View }) {
   const [data, setData] = useState<AuditProgress>();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -48,23 +152,27 @@ function AuditCard() {
       controller.abort();
     };
   }, [saving]);
-  async function change(running: boolean, at_once: number, project_id = data?.project_id) {
+  async function save(body: object) {
     current.current++;
     setSaving(true);
     try {
       setData(
         await requestProgress({
           method: 'PUT',
-          body: json({ running, at_once, project_id }),
+          body: json(body),
         }),
       );
       setError('');
+      return true;
     } catch {
       setError('Could not save the audit settings. Try again.');
+      return false;
     } finally {
       setSaving(false);
     }
   }
+  const change = (running: boolean, at_once: number, project_id = data?.project_id) =>
+    save({ running, at_once, project_id });
   const hasProject = data?.projects.some((p) => p.id === data.project_id);
   return (
     <section className="data-audit bulk-import bulk-entry" aria-labelledby="data-audit-heading">
@@ -172,7 +280,8 @@ function AuditCard() {
                   {repairStep} <InfoTip id="settings.audit_rechecks" label="About re-checks" />
                 </span>
                 <strong>
-                  {formatCount(data.rechecks.done)} done / {formatCount(data.rechecks.pending)} pending
+                  {formatCount(data.rechecks.done)} done / {formatCount(data.rechecks.pending)}{' '}
+                  pending
                 </strong>
               </li>
             )}
@@ -187,6 +296,14 @@ function AuditCard() {
           </ul>
           {data.failed > 0 && <p>Failed companies are included in Held for BDA.</p>}
           {data.last_error && <p role="status">Last error · {data.last_error}</p>}
+          {view && data.config && (
+            <AuditWorkers
+              view={view}
+              data={data}
+              saving={saving}
+              save={(config) => save({ config })}
+            />
+          )}
         </>
       )}
     </section>

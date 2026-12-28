@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { View, Worker } from '../shared/ai-workers';
-import { defaultKeepWeekly, keptFor, weeklyOutlook } from '../shared/weekly-keep';
+import { WorkerName, renderWeeklyKeepField } from './WorkerFields';
+import { defaultKeepWeekly, keptFor } from '../shared/weekly-keep';
 import {
   bulkPreview,
   bulkConfig,
@@ -655,13 +656,6 @@ function HowMany({ config, patch }: Step) {
   );
 }
 
-function workerState(worker: Worker, view: View) {
-  if (worker.state === 'removing') return 'No longer available';
-  if (worker.state === 'signed_out') return 'Signed out';
-  if (view.all_paused || worker.paused || worker.state === 'finishing') return 'Paused';
-  return label(worker.state);
-}
-
 export function Workers({ config, patch, view }: Step & { view?: View }) {
   const { workers, keep_weekly: keep } = config;
   const setKeep = (key: string, percent: number) => ({
@@ -673,33 +667,14 @@ export function Workers({ config, patch, view }: Step & { view?: View }) {
   const untick = (key: string) => setKeep(key, keptFor(keep, key) || 0);
   const tick = (key: string) =>
     setKeep(key, keep?.workers?.[key as BulkWorker['key']] ?? keep?.percent ?? defaultKeepWeekly);
-  const keepField = (key: string, shown?: View['workers'][number]) => {
-    const percent = keptFor(keep, key),
-      name = shown?.name ?? key;
-    return (
-      <>
-        <ActionWithTip id="bulk.keep_percent">
-          <label>
-            Keep % of its week (0 to 90)
-            <input
-              type="number"
-              aria-label={name + ' percent of the week to keep'}
-              required
-              min={0}
-              max={90}
-              value={Number.isNaN(percent) ? '' : percent}
-              onChange={(e) => patch({ keep_weekly: setKeep(key, e.target.valueAsNumber) })}
-            />
-          </label>
-        </ActionWithTip>
-        {shown && percent >= 0 && percent <= 90 && (
-          <p className="bulk-outlook">
-            {weeklyOutlook(shown, percent, config.project_id, Date.now())}
-          </p>
-        )}
-      </>
-    );
-  };
+  const keepField = (key: string, shown?: Worker) =>
+    renderWeeklyKeepField({
+      shown,
+      name: shown?.name ?? key,
+      project: config.project_id,
+      percent: keptFor(keep, key),
+      onChange: (percent) => patch({ keep_weekly: setKeep(key, percent) }),
+    });
   return (
     <>
       <h4>Workers</h4>
@@ -750,14 +725,7 @@ export function Workers({ config, patch, view }: Step & { view?: View }) {
                       });
                     }}
                   />
-                  {worker.name}
-                  {worker.usual_name !== worker.name && (
-                    <>
-                      {' '}
-                      <small className="worker-usual">({worker.usual_name})</small>
-                    </>
-                  )}{' '}
-                  · {workerState(worker, view)}
+                  <WorkerName worker={worker} view={view} />
                 </label>
                 {selected && (
                   <ActionWithTip id="bulk.limit">

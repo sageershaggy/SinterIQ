@@ -12,6 +12,7 @@ import { HttpError } from './validation';
 const item = z
   .object({
     field: z.enum(['website', 'country', 'address', 'dna']),
+    model: z.string().max(128).optional(),
     url: z.string().trim().min(1).max(2000),
     quote: z.string().trim().min(1).max(1200),
     source_id: z.number().int().positive().nullable().optional(),

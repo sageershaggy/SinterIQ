@@ -161,7 +161,12 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       throw Error('Invalid CODEX_TASK_MODELS');
     taskModels.set(op, m);
   }
-  const codexModel = (op: string) => taskModels.get(op) ?? model;
+  // Use the same model as bulk DNA, with an audit-specific lease and error handling.
+  const codexModel = (op: string) => taskModels.get(op === 'audit_codex' ? 'dna' : op) ?? model;
+  function supports(op: string) {
+    if (codex && op.startsWith('audit_')) return op === 'audit_codex';
+    return !!modelFor(op) && !(codex && op === 'video_kit');
+  }
   const spawn: typeof runCodex = deps.spawn ?? (codex ? runCodex : runAgy);
   const tokens = credentials(deps.tokens);
   const floor = codex ? 0.05 : (deps.floor ?? 0.05);
@@ -505,7 +510,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       return send(200, {
         ...status,
         ...(codex && { usage: status.auth === 'signed_in' ? codexUsage : null }),
-        ...(!codex && { auditReaders: true }),
+        auditReaders: true,
         busy: queue.busy,
         slots,
         active: queue.active,
@@ -565,8 +570,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     let bulk = false;
     try {
       const body = await readBody(req, req.url === '/imt/lease' ? 4096 : bodyLimit);
-      if (typeof body.op !== 'string' || !modelFor(body.op) || (codex && (body.op === 'video_kit' || body.op.startsWith('audit_'))))
-        throw Error('Invalid op');
+      if (typeof body.op !== 'string' || !supports(body.op)) throw Error('Invalid op');
       op = body.op;
       log.op = op;
       log.model = serviceModel(codex ? (codexModel(op) ?? 'default') : modelFor(op));
@@ -660,11 +664,13 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       } catch (error) {
         if (signal.aborted) failure = 'cancelled';
         else if (error instanceof CliTimeout) failure = 'timeout';
-        else if (job.op.startsWith('audit_')) modelUnavailable = error instanceof ModelAccessError;
         else if (codex && error instanceof CodexFailure) {
           failure = error.code;
           recordFailure(failure);
         }
+        if (job.op.startsWith('audit_') && failure === 'agy_failed')
+          modelUnavailable = error instanceof ModelAccessError ||
+            (error instanceof CodexFailure && error.modelUnavailable);
       }
       const ms = Date.now() - start;
       if (failure === 'timeout' || failure === 'cancelled') {

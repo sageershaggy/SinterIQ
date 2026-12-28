@@ -39,6 +39,8 @@ export function installDataAuditSchema(db: DB) {
  `);
   if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_control') WHERE name='project_id'").get())
     db.exec('ALTER TABLE audit_control ADD COLUMN project_id INTEGER NOT NULL DEFAULT 1');
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_control') WHERE name='config'").get())
+    db.exec("ALTER TABLE audit_control ADD COLUMN config TEXT NOT NULL DEFAULT '{}'");
   if (
     !db.prepare("SELECT 1 FROM pragma_table_info('audit_queue') WHERE name='prior_check_id'").get()
   )

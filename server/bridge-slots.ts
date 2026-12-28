@@ -14,7 +14,7 @@ const peak = new Map<string, number>();
 
 /** The last weekly reading of each worker, by its key. Null: a Claude container answered without one. */
 export const weeklySeen = new Map<string, UsageWindow | null>();
-// Only upgraded workers explicitly advertising both reader operations can take an audit.
+// Only workers explicitly advertising audit support can take an audit.
 export const auditHealth = new Map<string, {
   usage: ReturnType<typeof usageOf>; quota: unknown; active: number; slots: number;
   version: unknown; modelError?: { reason: string; retryAt: number };

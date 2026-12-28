@@ -123,6 +123,7 @@ export const checkedCandidates = (project: '?' | '@id') =>
   `l.id IN (SELECT lead_id FROM company_checks WHERE project_id=${project} AND result='checked' AND voided_at IS NULL)`;
 
 export type Evidence = {
+  model?: string;
   field: 'website' | 'country' | 'address' | 'dna';
   url: string;
   quote: string;

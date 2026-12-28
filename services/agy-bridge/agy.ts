@@ -80,6 +80,7 @@ export function agyArgs(op: string, schemaPath?: string) {
 export class ModelAccessError extends Error {}
 // Keep in sync with the standalone scripts/claude-ask.mjs bridge.
 const modelAccessError = /\b(?:unsupported|unknown|invalid) model\b|\b(?:model|sonnet|opus)\b[^,{}\r\n]{0,120}\b(?:unavailable|not (?:available|allowed|found|supported|enabled|authorized)|does not exist|forbidden|(?:permission_)?denied)\b|\b(?:permission[_ ]denied|access denied|no access|(?:not|do(?:es)?n['’]t) have access|not authorized|forbidden)\b[^,{}\r\n]{0,120}\b(?:model|sonnet|opus)\b/i;
+export { modelAccessError };
 function checkModelAccess(message: string) {
   if (modelAccessError.test(message)) throw new ModelAccessError();
 }

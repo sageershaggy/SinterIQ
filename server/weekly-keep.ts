@@ -46,11 +46,17 @@ const save = (db: DB) =>
   void db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
     .run(key, JSON.stringify(load(db)));
 
+/** The last reading still counts if a worker temporarily stops reporting its usage. */
+export function weeklyExhausted(db: DB, worker: string, now: number) {
+  const state = load(db)[worker];
+  return !!state && state.resets > now && state.readings.at(-1)!.used >= 100;
+}
+
 /** Respect a reserve already protecting this account, even if its import is paused. */
 export function weeklyBlocked(db: DB, worker: string, now: number) {
   const state = load(db)[worker];
   if (!state || state.resets <= now) return false;
-  if (state.readings.at(-1)!.used >= 100) return true;
+  if (weeklyExhausted(db, worker, now)) return true;
   return Object.keys(state.holds).some(key => {
     const [percent, reserved] = key.split('+').map(Number);
     return !!heldBack(db, worker, percent, now, reserved);

@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { defaultKeepWeekly, keptFor, type KeepWeekly } from '../shared/weekly-keep';
+import { z } from 'zod';
+import type { AuditConfig } from '../shared/data-audit';
+import { defaultKeepWeekly, keptFor } from '../shared/weekly-keep';
 import { generateData } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { actualModel, AiUnavailable, dispatchContext, jobToken } from './ai-dispatch';
@@ -9,7 +11,7 @@ import { readQuota, rememberQuota, reserveNow } from './agy-quota';
 import { auditHealth, blockAuditModel, weeklySeen } from './bridge-slots';
 import type { DB, Secrets } from './database';
 import { claudeContainers, extraBridges } from './funding';
-import { heldBack, noteWeekly, reservedWeek, weeklyBlocked } from './weekly-keep';
+import { heldBack, noteWeekly, reservedWeek, weeklyExhausted } from './weekly-keep';
 import { loadWorkerControls, workerLimit, workerName, workerPaused } from './worker-controls';
 import {
   atLimit,
@@ -35,8 +37,33 @@ export class AuditWait extends Error {}
 class NoCapacity extends AuditWait {}
 export const readerWait = { maxMs: 600_000, pollMs: 2_000 };
 export class LostReply extends Error {}
+const workerKey = z.string().regex(/^(?:(?:agy|codex)(?:-[23])?|claude-[1-9]|local-\d{2,5})$/);
+const percent = z.int().min(0).max(90);
+export const auditConfig = z.strictObject({
+  workers: z
+    .array(workerKey)
+    .min(1)
+    .max(11)
+    .refine((keys) => new Set(keys).size === keys.length)
+    .nullable()
+    .default(null),
+  keep_weekly: z
+    .strictObject({
+      percent: percent.default(defaultKeepWeekly),
+      workers: z.record(workerKey, percent).optional(),
+    })
+    .prefault({}),
+});
+
+export function readerConfig(db: DB): AuditConfig {
+  const raw = db.prepare('SELECT config FROM audit_control WHERE id=1').pluck().get() as string;
+  return auditConfig.parse(JSON.parse(raw));
+}
+
 const keys = () => [
   ...claudeContainers().map((c) => workerName(c.key)),
+  'codex',
+  ...extraBridges('codex').map((c) => c.worker),
   'agy',
   ...extraBridges('agy').map((c) => c.worker),
 ];
@@ -90,21 +117,19 @@ export function freeReaders(
     )
     .pluck()
     .all() as string[];
-  const active = db
-    .prepare(
-      "SELECT json_extract(config,'$.keep_weekly') FROM bulk_import_runs WHERE project_id=? AND finished_at IS NULL AND started_at IS NOT NULL",
-    )
-    .pluck()
-    .get(project);
-  const keep: KeepWeekly = typeof active === 'string' ? JSON.parse(active) : null;
+  const { workers: selected, keep_weekly } = readerConfig(db);
+  if (selected && !workers.some((key) => selected.includes(key)))
+    return wait('No selected audit worker available');
   const now = Date.now();
   return workers.filter((key) => {
+    if (selected && !selected.includes(key)) return false;
     const route = workerRoute(key);
     const blocked = (reason: string) => {
       reasons.add(key + ' — ' + reason);
       return false;
     };
-    if (!route || !canDo(key, 'audit_sonnet')) return blocked('reader unavailable');
+    if (!route || !canDo(key, route.engine === 'codex' ? 'audit_codex' : 'audit_sonnet'))
+      return blocked('reader unavailable');
     const state = stateOf(db, key, true, planned.get(key));
     if (workerPaused(key)) return blocked('paused by Manager');
     if (atLimit(db, key)) return blocked('quota limit or reserve');
@@ -136,8 +161,8 @@ export function freeReaders(
       }
     }
     noteWeekly(db, key, weeklySeen.get(key) ?? undefined);
-    const percent = keptFor(keep ?? { percent: defaultKeepWeekly }, key);
-    if (weeklyBlocked(db, key, now)) return blocked('weekly limit');
+    const percent = keptFor(keep_weekly, key);
+    if (weeklyExhausted(db, key, now)) return blocked('weekly limit');
     if (percent && heldBack(db, key, percent, now, reservedWeek(db, project, key), true))
       return blocked('weekly hold (' + percent + '% kept)');
     return true;
@@ -163,15 +188,23 @@ export async function askReaders(
     leadId: input.id,
     actor: 'Data audit',
   });
-  async function read(bridgeOp: 'audit_sonnet' | 'audit_opus', deadline = Infinity) {
+  type Family = 'sonnet' | 'opus' | 'codex';
+  async function read(previous?: Family, deadline = Infinity) {
     if (!live() || !unchanged()) throw new AuditWait();
     const workers = await refreshReaders(db);
     if (!live() || !unchanged()) throw new AuditWait();
     if (Date.now() >= deadline) throw new AuditWait('No free worker for the second reader');
     const reasons = new Set<string>();
-    const key = take(db, freeReaders(db, projectId, workers, undefined, reasons), true);
+    // Every Codex bridge represents the same reader. agy and Claude can each run either Claude model.
+    const available = freeReaders(db, projectId, workers, undefined, reasons).filter(
+      (key) => previous !== 'codex' || kindOf(key) !== 'codex',
+    );
+    const key = take(db, available, true);
+    if (!key && previous === 'codex') reasons.add('Waiting for Sonnet or Opus');
     if (!key) throw new NoCapacity([...reasons].join(' · '));
-    const family = bridgeOp.slice(6);
+    const family: Family =
+      kindOf(key) === 'codex' ? 'codex' : previous === 'sonnet' ? 'opus' : 'sonnet';
+    const name = family === 'codex' ? 'Codex' : 'Claude ' + family;
     const origin = workerRoute(key)!.origin;
     function unavailable(reason: string): never {
       blockAuditModel(origin, reason);
@@ -181,23 +214,25 @@ export async function askReaders(
     token.engine = kindOf(key);
     token.worker = key;
     try {
-      if (bridgeOp === 'audit_opus') waiting('');
+      if (previous) waiting('');
       const config = projectConfig(db, secrets, 'dna', projectId, 'dna', token);
       if (config.provider !== 'agy') throw new AuditWait();
       const raw = await generate(config, auditPrompt, fields, {
         op: 'dna',
-        bridgeOp,
+        bridgeOp: `audit_${family}`,
         answerSchema,
       });
-      if (
-        !actualModel(config).endsWith('/claude-' + family) &&
-        !actualModel(config).endsWith('/claude-' + family + '-5-5')
-      )
-        unavailable('Unexpected audit model. Check access to Claude ' + family + '.');
-      return verifyReader(input, raw);
+      const model = actualModel(config);
+      const expected =
+        family === 'codex'
+          ? /^agy\/codex-(?!.*\b(?:claude|sonnet|opus)\b).+$/i.test(model)
+          : model === 'agy/claude-' + family || model === 'agy/claude-' + family + '-5-5';
+      if (!expected || family === previous)
+        unavailable('Unexpected audit model. Check access to ' + name + '.');
+      return { reading: verifyReader(input, raw), family, model };
     } catch (e) {
       if (e instanceof AuditModelUnavailable)
-        unavailable('Cannot run Claude ' + family + '. Check model access.');
+        unavailable('Cannot run ' + name + '. Check model access.');
       if (e instanceof AiUnavailable) {
         restAfter(db, key, e.code);
         if (e.code === 'cancelled' || e.code === 'settings_changed' || e.code === 'not_allowed')
@@ -212,11 +247,15 @@ export async function askReaders(
     }
   }
   // One slot is enough. Release it and compete for a new bulk lease between blind readings.
-  const first = await read('audit_sonnet');
+  const first = await read();
   const deadline = Date.now() + readerWait.maxMs;
   for (;;) {
     try {
-      return [first, await read('audit_opus', deadline)] as const;
+      const second = await read(first.family, deadline);
+      return {
+        readings: [first.reading, second.reading],
+        models: [first.model, second.model],
+      } as const;
     } catch (error) {
       if (!(error instanceof NoCapacity) || !live() || !unchanged()) throw error;
       const left = deadline - Date.now();

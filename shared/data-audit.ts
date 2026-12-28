@@ -1,3 +1,11 @@
+import type { KeepWeekly } from './weekly-keep';
+
+export type AuditConfig = {
+  /** Null includes every reader, including workers added later. */
+  workers: string[] | null;
+  keep_weekly: NonNullable<KeepWeekly>;
+};
+
 export const repairStep = 'Re-checks after repair';
 export const auditSteps = [
   'GCC · 70 and above',
@@ -7,6 +15,7 @@ export const auditSteps = [
   'Other countries · Remaining companies',
 ];
 export type AuditProgress = {
+  config: AuditConfig;
   project_id: number;
   projects: { id: number; name: string }[];
   running: boolean;
