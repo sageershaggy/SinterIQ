@@ -365,8 +365,14 @@ function buildSummary(next) {
     else row.append(document.getElementById(icon || 'detail').content.cloneNode(true));
     const fields = add(row, '');
     add(fields, 'k', label);
-    add(fields, 'v', value);
-    if (note) add(fields, icon === 'pending' ? 'v2 pend' : icon === 'pdf' ? 'v' : 'v2', note);
+    const detail = add(fields, 'v', value);
+    // These are presentation labels. Keep the submitted file name and
+    // driver's own words intact in the script and review evidence.
+    const reply = demo.chat[2];
+    if (icon === 'pdf' && reply?.attachments?.some(a => a.kind === 'pdf' && a.label === value))
+      add(detail, '', ' (sample)', 'span');
+    const driver = icon === 'car' && note === 'I can drive it.' && reply?.text.includes(note);
+    if (note) add(fields, icon === 'pending' ? 'v2 pend' : icon === 'pdf' ? 'v' : 'v2', driver ? 'Driver says it can be driven' : note);
   }
 }
 

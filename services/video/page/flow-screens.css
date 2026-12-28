@@ -109,6 +109,12 @@
   background: #ffffff99;
   border: 7px solid #111b21;
 }
+.scene .action .press {
+  top: 50%;
+  left: calc(100% - 82px);
+  width: 74px;
+  height: 74px;
+}
 .scene .value {
   margin-top: 12px;
 }

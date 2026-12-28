@@ -75,8 +75,11 @@ function buildScreen({ type, company, lanes, demo: { screen: s }, timing: { sum 
     add(el, 'heading', board ? 'Project updates' : 'Incoming details');
     items.forEach((item, i) => {
       const card = add(el, 'paper card');
-      add(card, 'eyebrow', item.source);
-      const detail = add(card, 'value', board ? item.task : item.detail);
+      const parts = board ? [item.task] : item.detail.split(' · ');
+      const tag = parts.length === 2 ? item.source + ' · ' + parts.shift() : item.source;
+      const source = add(card, 'eyebrow', tag);
+      fit(source, source.clientWidth, 44);
+      const detail = add(card, 'value', parts.join(' · '));
       fit(detail, detail.clientWidth, 100);
       const y = i * (items.length === 3 ? 308 : 235) + 260;
       card.style.top = y + 'px';

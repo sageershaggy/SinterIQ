@@ -17,7 +17,9 @@ import { FlowServicePicker } from '../src/FlowKit';
 import { flowServices, storyType, type StoryType } from '../shared/flow-kit';
 import { openDatabase } from '../server/database';
 import { seedFlowCompany, seedFlowAnswers } from './flow-fixture';
-import { exampleAnswers } from './flow-examples';
+import { activeAutoAnswer, exampleAnswers } from './flow-examples';
+import { insurerInstruction } from '../server/flow-approved';
+import { providerPrivacy, providerScreen } from '../server/email-projection';
 import companies from '../out-check/eight-companies.json';
 import { internalStory, openingBand } from '../shared/flow-kit';
 import { flowAnswerSchema, buildFlowScript, flowContext, flowPrompt } from '../server/flow-script';
@@ -37,7 +39,10 @@ const story = {
   customerScene: 'Visitor in a blue shirt looking at a brochure.',
   advisorScene: 'Coordinator in a grey shirt glancing at a tablet.',
   customer: ['I would like a tour.', 'What details should I send?'],
-  narration: ['This demo assistant collects details', 'for the team to review.'],
+  narration: [
+    'This demo assistant pairs three visitors with this week',
+    'so your team can check the tour schedule.',
+  ],
   advisor: ['Three visitors this week.', 'I’ll check the tour schedule.'],
   day: 'Sunday',
   time: '10:40',
@@ -82,9 +87,12 @@ test('the intake, optional website text, next opening and staff scene follow the
   );
   assert.match(kit.shots.s1.prompt!, /Sunday at 10:40.*whatsapp.*brochure/i);
   assert.match(kit.shots.s4.prompt!, /Monday at 8:00 AM.*Tour coordinator.*tablet/);
+  const withoutChannel = build(story, ['Book a tour.']);
+  assert.equal(withoutChannel.review?.draftOnly, true);
+  assert.equal(withoutChannel.demo.channel, 'Message');
   const fallback = build({ ...story, time: '22:59' }, [
     'Monday: Closed',
-    'Book a tour.',
+    'Book a tour on WhatsApp.',
     'Sunday 8 AM',
     'Never bring walking shoes.',
   ]).demo;
@@ -92,7 +100,7 @@ test('the intake, optional website text, next opening and staff scene follow the
   assert.equal(fallback.nextTime, undefined);
   assert.equal(fallback.plainFact, undefined);
   assert.equal(fallback.siteLine, undefined);
-  assert.equal(fallback.channel, 'Message');
+  assert.equal(fallback.channel, 'WhatsApp');
   assert.equal(fallback.chat[2].time, '23:00');
   assert.equal(fallback.chat[3].text, 'Thank you. Your request is ready for review.');
   const attachment = { kind: 'pdf', label: 'Trail map' };
@@ -145,17 +153,78 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     assert.match(prompt.system, /Show the selected service at work/);
     assert.match(prompt.system, /Omit promises even inside quotes/);
     assert.match(prompt.system, /Respect exclusions. Keep unanswered questions pending./);
+    assert.match(prompt.system, /Read each complete reply\. Keep its exclusions and conditions\./);
+    assert.match(prompt.system, /Name the detail that changes the next decision\./);
     assert.doesNotMatch(prompt.system, /repeat the first two values|plus next verbatim/i);
     const { raw } = exampleAnswers.find((a) => a.type === type)!;
-    const result = buildFlowScript(raw, input, (s) => s);
+    const privacy = providerScreen(providerPrivacy(db, lead));
+    const result = buildFlowScript(raw, input, privacy);
     assert.equal(result.review?.draftOnly, false);
     assert.ok(result.review?.evidence.some((e) => e.uses.includes('Story')));
     assert.equal(result.demo.nextDay, 'Next morning');
     assert.equal(openingBand(type, result.demo), internalStory(type) ? 'Owner review' : 'Enquiry');
     assert.doesNotMatch(result.shots.s1.prompt!, /next morning/i);
     const variation = (patch: object, facts = input.facts) =>
-      buildFlowScript({ ...raw, ...patch }, { ...input, facts }, (s) => s);
+      buildFlowScript({ ...raw, ...patch }, { ...input, facts }, privacy);
+    const blocked = (patch: object, facts = input.facts) => {
+      try {
+        assert.equal(
+          variation(patch, facts).review?.draftOnly,
+          true,
+          JSON.stringify({ patch, facts }),
+        );
+      } catch (error) {
+        if (!(error instanceof Error && error.message.includes('did not pass the kit checks')))
+          throw error;
+      }
+    };
     if (type === 1) {
+      assert.match(prompt.system, /Quote the specific service in basis\./);
+      assert.match(prompt.system, /What time works best for you\?/);
+      assert.equal(variation({ ask: 'What time works best for you?' }).review?.draftOnly, false);
+      assert.ok(result.review?.evidence.some((e) => e.uses.includes('Channel')));
+      blocked({ customer: [raw.customer[0], 'Why does nobody pick up?'] });
+      blocked({ narration: ['This demo assistant books both adults', 'into a morning slot.'] });
+      blocked({ narration: ['This demo assistant collects the details', 'for your team'] });
+      blocked({ advisor: ['Two adults secured a morning appointment.', raw.advisor[1]] });
+      const date = {
+        ask: 'Which date would you prefer?',
+        sample: 'Tomorrow.',
+        rows: [raw.rows[0], { ...raw.rows[1], label: 'Preferred date', value: 'Tomorrow' }],
+        narration: [
+          'This demo assistant pairs two adults with tomorrow',
+          'so your team can check availability.',
+        ],
+        advisor: ['Two adults prefer tomorrow.', raw.advisor[1]],
+      };
+      assert.equal(variation(date).review?.draftOnly, false);
+      for (const sample of [
+        'Any day apart from tomorrow.',
+        'Tomorrow if my shift changes.',
+        'Tomorrow or today?',
+        'Tomorrow. Today.',
+      ]) {
+        blocked({ ...date, sample });
+      }
+      for (const quote of [
+        'Book an appointment for a property viewing.',
+        'Book your dental appointment by phone only. WhatsApp is for billing enquiries.',
+        'You can’t book an appointment on WhatsApp.',
+        'Book an appointment.',
+        'WhatsApp is for billing enquiries.',
+      ]) {
+        blocked({}, [quote]);
+        blocked({}, [quote, 'We provide dental care for adults.']);
+        blocked({ basis: 'appointment' }, [quote]);
+      }
+      blocked({}, [...input.facts, 'You can’t book an appointment on WhatsApp.']);
+      blocked({}, [
+        ...input.facts,
+        'Book your dental appointment by phone only. WhatsApp is for billing enquiries.',
+      ]);
+      blocked({ channel: 'Email' });
+      blocked({ channel: 'Message' });
+      blocked({ rows: [{ ...raw.rows[0], value: 'Adults' }, raw.rows[1]] });
       assert.equal(result.demo.nextTime, '11:00 AM');
       assert.equal(result.demo.chat[0].time, '22:20');
       for (const patch of [
@@ -214,7 +283,27 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
         'Thank you. Your request is ready for review.',
       );
     }
+    if (type === 2) {
+      const screen = raw.screen!;
+      assert.ok('items' in screen);
+      assert.ok(screen.items.every((i) => i.detail.startsWith('Shipment F24 · ')));
+      blocked({
+        screen: {
+          items: screen.items.map((item, i) =>
+            i === 1 ? { ...item, detail: 'Shipment F25 · Two pallets' } : item,
+          ),
+        },
+      });
+    }
     if (type === 3) {
+      for (const enquiry of [
+        'Please skip the parent workshop. I want speech therapy.',
+        'Is there an alternative to the parent workshop?',
+        'I’d like to join a parent workshop. I want speech therapy.',
+      ]) {
+        blocked({ screen: { ...raw.screen, enquiry } });
+      }
+      blocked({ customer: ['I’d like speech therapy.', raw.customer[1]] });
       for (const patch of [
         { headline: '' },
         { services: [] },
@@ -229,13 +318,33 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.doesNotMatch(JSON.stringify(result.demo.rows), /Dubai/);
     }
     if (type === 6) {
+      blocked({ customer: ['I’d like to rent without viewing.', raw.customer[1]] });
+      blocked({ customer: ['I’d like to buy this property.', raw.customer[1]] });
+      for (const message of [
+        'Can I skip the viewing for listing L24?',
+        'Can I get photos instead of a viewing for listing L24?',
+        'Is a viewing required for listing L24?',
+      ])
+        blocked({ screen: { ...raw.screen, message } });
       assert.throws(
         () => variation({ screen: { ...raw.screen, reference: 'Listing L25' } }),
         /kit checks/,
       );
       assert.ok(result.review?.evidence.some((e) => e.uses.includes('Headline')));
     }
+    if (type === 7) {
+      blocked({
+        narration: ['This demo shows which hours need checking', 'against the contracts.'],
+      });
+    }
     if (type === 8) {
+      assert.deepEqual(
+        result.demo.rows.map((r) => r.label),
+        ['To do', 'In progress', 'Done'],
+      );
+      blocked({ rows: raw.rows.map((r, i) => ({ ...r, label: raw.rows[2 - i].label })) });
+      blocked({ rows: raw.rows.map((r, i) => ({ ...r, note: raw.rows[2 - i].note })) });
+      blocked({ rows: [...raw.rows].reverse() });
       assert.throws(
         () => variation({ next: 'Check the milestone dates against the invoice' }),
         /kit checks/,
@@ -255,18 +364,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       const headline = 'Every child is special, and we’re here to help';
       assert.ok(input.tone.includes(headline));
       assert.ok(!input.facts.includes(headline));
-      const { channel, ask, sample, attachments, siteRule, ...common } = story;
-      const raw = {
-        ...common,
-        basis: 'Parent Workshops',
-        story: 'A parent asks about Parent Workshops.',
-        screen: {
-          headline,
-          services: ['Parent Workshops', 'Occupational therapy'],
-          enquiry: 'Parent workshops for three visitors',
-          preference: 'This week',
-        },
-      };
+      const raw = exampleAnswers.find((a) => a.type === 3)!.raw;
       const build = (fields: object) => buildFlowScript({ ...raw, ...fields }, input, (s) => s);
       assert.equal(build({ siteLine: headline }).demo.siteLine, undefined);
       assert.throws(
@@ -306,6 +404,26 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     'Send photos and an accident report.',
     'Form fields include quantity and size.',
   ]);
+  const restriction = 'You can’t book an appointment on WhatsApp.';
+  const restricted = seedFlowCompany(db, {
+    ...companies[0],
+    dna: [
+      {
+        key: 'how_sell',
+        answer: 'Booking',
+        quotes: [
+          ...Array.from({ length: 12 }, (_, i) => ({
+            quote: 'Book a tour on WhatsApp. Tour ' + i,
+          })),
+          { quote: restriction },
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    flowContext(db, restricted, { name: service, description: '' }, 1).facts[0],
+    restriction,
+  );
   for (const type of [7, 8] as const) {
     const input = flowContext(db, late, { name: flowServices[type], description: '' }, type);
     assert.match(input.facts[0], type === 7 ? /timesheets/ : /milestones/);
@@ -314,11 +432,15 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
 });
 
 test('two submitted attachments can be acknowledged together in natural speech', () => {
-  const input = context(1, ['Send the report and photos for insurance repairs.', 'Book a repair.']);
+  const input = context(1, [
+    'Send the report and photos for insurance repairs.',
+    'Book an insurance repair.',
+    'Send the insurer and the claim details on WhatsApp',
+  ]);
   const answer = {
     ...story,
-    basis: 'repair',
-    story: 'The driver submits a repair enquiry.',
+    basis: 'insurance repair',
+    story: 'The driver submits an insurance repair enquiry.',
     customer: ['I have the police report.', 'What should I send for insurance repairs?'],
     title: 'Repair enquiry',
     ask: 'Could you send the report and photos?',
@@ -350,6 +472,47 @@ test('two submitted attachments can be acknowledged together in natural speech',
   assert.throws(() => build({ next: 'Compare the insurer details' }), /kit checks/);
 });
 
+test('the reviewed insurer check requires the original claim page and the driver’s own reply', () => {
+  const facts = [
+    'Send the insurer name, the police report, the car details and photos of the damage',
+    'Send the insurer and the claim details on WhatsApp',
+    'Insurance accident repair gets slow when documents, assessor timing, and repair scope are unclear.',
+    insurerInstruction,
+  ];
+  const url = 'https://activeauto.me/services/insurance-claim-repairs';
+  const raw = activeAutoAnswer('', insurerInstruction);
+  const build = (patch: object, page = url) =>
+    buildFlowScript(
+      { ...raw, ...patch },
+      {
+        ...context(1, facts),
+        company: 'Active Auto',
+        evidence: facts.map((quote) => ({ key: 'how_sell', quote, source_id: 1, url: page })),
+      },
+      (s) => s,
+    );
+  const kit = build({});
+  assert.equal(kit.review?.draftOnly, false);
+  assert.equal(kit.next, 'Check garage eligibility with the insurer');
+  assert.equal(
+    kit.demo.chat[3].text,
+    'Ask your insurer to confirm Active Auto for your claim before moving the car.',
+  );
+  assert.equal(kit.demo.rows[1].value, 'Police report');
+  assert.equal(kit.demo.rows[2].note, 'I can drive it.');
+  assert.equal(build({ sample: 'Orient. 2021 Lexus RX. Can I drive it?' }).review?.draftOnly, true);
+  assert.equal(
+    build({ sample: 'Orient. 2021 Lexus RX. I cannot drive it.' }).review?.draftOnly,
+    true,
+  );
+  assert.throws(() => build({}, 'https://activeauto.me/'), /kit checks/);
+  assert.throws(() => build({ next: 'Check garage eligibility with the driver' }), /kit checks/);
+  assert.throws(
+    () => build({ rows: raw.rows.map((r, i) => (i === 2 ? { ...r, note: 'Safe to drive' } : r)) }),
+    /kit checks/,
+  );
+});
+
 test('only the approved claim page supports the shortened risk line', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-claim-'));
   const { db } = openDatabase(dir);
@@ -367,6 +530,7 @@ test('only the approved claim page supports the shortened risk line', (t) => {
         answer: 'Insurance repairs.',
         quotes: [
           { quote: 'Send the insurer name and car details.' },
+          { quote: 'Send the insurer and the claim details on WhatsApp' },
           {
             quote:
               'Insurance accident repair gets slow when documents, assessor timing, and repair scope are unclear.',
@@ -393,6 +557,10 @@ test('only the approved claim page supports the shortened risk line', (t) => {
         ],
         title: 'Repair enquiry',
         next: 'Check garage eligibility',
+        narration: [
+          'This demo assistant pairs Orient with 2021 Lexus RX',
+          'so your team can check garage eligibility.',
+        ],
         siteLine,
       },
       flowContext(db, lead, { name: service, description: '' }, 1),
@@ -410,7 +578,7 @@ test('only the approved claim page supports the shortened risk line', (t) => {
 
 test('reject even quoted promises, unsubmitted values, empty labels and inconsistent staff checks', () => {
   const promise = 'Our reception team will confirm availability.';
-  const input = context(1, ['Book a tour.', promise, 'We’ll confirm availability.']);
+  const input = context(1, ['Book a tour on WhatsApp.', promise, 'We’ll confirm availability.']);
   const build = (fields: object) => buildFlowScript({ ...story, ...fields }, input, (s) => s);
   assert.equal(build({}).review?.draftOnly, false);
   assert.equal(build({ sample: 'Three visitors tomorrow.' }).review?.draftOnly, true);
@@ -434,7 +602,15 @@ test('reject even quoted promises, unsubmitted values, empty labels and inconsis
   const { channel, ask, sample, attachments, siteRule, ...common } = story;
   const search = {
     ...common,
-    screen: { offer: 'Tour', area: 'Dubai', enquiry: 'Tour for three visitors this week?' },
+    narration: [
+      'This demo pairs three visitors with this week',
+      'so your team can check the tour schedule.',
+    ],
+    screen: {
+      offer: 'Tour',
+      area: 'Dubai',
+      enquiry: 'Tour for three visitors this week. Which route?',
+    },
   };
   const buildSearch = (row: string) =>
     buildFlowScript(
@@ -448,21 +624,24 @@ test('reject even quoted promises, unsubmitted values, empty labels and inconsis
     );
   assert.equal(buildSearch('Three visitors').demo.rows.length, 2);
   assert.throws(() => buildSearch('Tour Dubai'), /kit checks/);
-  assert.throws(
-    () =>
-      build({
-        sample: 'Routing preferences this week for three visitors.',
-        rows: [{ ...story.rows[0], value: 'Routing preferences' }, story.rows[1]],
-        advisor: ['Routing preferences this week.', story.advisor[1]],
-      }),
-    /kit checks/,
+  assert.equal(
+    build({
+      sample: 'Routing preferences this week for three visitors.',
+      rows: [{ ...story.rows[0], value: 'Routing preferences' }, story.rows[1]],
+      advisor: ['Routing preferences this week.', story.advisor[1]],
+    }).review?.draftOnly,
+    true,
   );
 });
 
 test('unsupported weekdays and calendar dates stay out of the bands, prompts, inbox and board', () => {
   const { channel, ask, sample, siteRule, attachments, ...common } = story;
   const build = (type: StoryType, data: unknown, facts: string[] = []) =>
-    buildFlowScript(data, context(type, facts.length ? [...facts, 'Book a tour.'] : []), (s) => s);
+    buildFlowScript(
+      data,
+      context(type, facts.length ? [...facts, 'Book a tour on WhatsApp.'] : []),
+      (s) => s,
+    );
   for (const facts of [[], ['Guided tours.'], ['Daily 8 AM–5 PM'], ['Saturday: Closed']]) {
     const kit = build(1, story, facts);
     assert.equal(kit.demo.day, '');
@@ -513,9 +692,14 @@ test('buyer searches use the screened company location and never assume walk-in 
         ...common,
         basis: 'network roll-out',
         story: 'A network roll-out for two sites.',
+        customer: ['We’re planning a network roll-out.', 'What should we send for a quote?'],
         rows: [{ ...story.rows[0], value: 'Two sites' }, story.rows[1]],
         advisor: ['Two sites this week.', 'I’ll check the plans.'],
         next: 'Check the plans',
+        narration: [
+          'This demo pairs two sites with this week',
+          'so your team can check the plans.',
+        ],
         screen: { ...screen, area },
       },
       { ...input, searchArea },
@@ -552,48 +736,7 @@ test('picker keeps the supplied fit order and displays the selected template and
 
 test('each service selects a strict bridge schema and checks all of its screen fields', () => {
   const { channel, ask, sample, siteRule, attachments, ...common } = story;
-  const update = { source: 'Email', owner: story.staffRole, date: 'This week' };
-  const screens: Record<number, object> = {
-    2: {
-      items: ['Message', 'Email', 'Web form'].map((source, i) => ({
-        source,
-        detail: ['Three visitors', 'This week', 'Walking tour'][i],
-      })),
-    },
-    3: {
-      headline: 'Explore the islands.',
-      services: ['Walking tours', 'Island tours'],
-      enquiry: 'Walking tour for three visitors',
-      preference: 'This week',
-    },
-    4: {
-      task: 'Book a tour',
-      steps: ['Route', 'Group size', 'Review'].map((label, i) => ({
-        label,
-        choice: ['This week', 'Three visitors', 'Walking tour'][i],
-      })),
-    },
-    5: {
-      offer: 'Walking tours',
-      area: 'Manama',
-      enquiry: 'Walking tour for three visitors this week. Which route?',
-    },
-    6: {
-      offer: 'Island tours',
-      headline: 'Explore the islands.',
-      reference: 'Tour 12',
-      message: 'Can we bring three visitors this week on tour 12?',
-    },
-    7: {
-      tasks: ['Three visitors registered', 'This week scheduled', 'Visit noted', 'Call logged'],
-    },
-    8: {
-      updates: ['Check three visitors', 'Plan this week', 'Log calls'].map((task) => ({
-        ...update,
-        task,
-      })),
-    },
-  };
+  const screens = Object.fromEntries(exampleAnswers.map(({ type, raw }) => [type, raw.screen]));
   const bad: Record<number, object> = {
     2: { items: [] },
     3: { headline: 'A better site.' },
@@ -603,23 +746,25 @@ test('each service selects a strict bridge schema and checks all of its screen f
     7: { tasks: ['One', 'Two', 'Three', 'One'] },
     8: {
       updates: ['Check date', 'Prepare route', 'File request'].map((task) => ({
-        ...update,
+        source: 'Email',
+        owner: 'Coordinator',
         task,
         date: '12 May',
       })),
     },
   };
-  const facts = [
-    'Explore the islands.',
-    'Walking tours in Manama. Island tours.',
-    'Book a tour',
-    'Register visitors and schedule a tour this week. Requests are filed and calls logged.',
-  ];
+  const facts = ['We provide network roll-out to telecom operators.'];
   for (const name of Object.values(flowServices)) {
     const type = storyType(name)!;
     assert.ok(schemaGuard(flowAnswerSchema(type)), name);
-    const raw = type === 1 ? story : { ...common, screen: screens[type] };
-    const build = (data: unknown) => buildFlowScript(data, context(type, facts), (s) => s);
+    const raw = exampleAnswers.find((a) => a.type === type)!.raw;
+    const fixture = companies.find((c) => c.service === name)!;
+    const quotes = (tone: boolean) =>
+      fixture.dna
+        .filter((a) => (a.key === 'tone') === tone)
+        .flatMap((a) => a.quotes.map((q) => q.quote));
+    const build = (data: unknown) =>
+      buildFlowScript(data, { ...context(type, quotes(false)), tone: quotes(true) }, (s) => s);
     const kit = build(raw);
     assert.equal(kit.service, name);
     assert.equal(kit.story_type, type);
@@ -636,7 +781,7 @@ test('each service selects a strict bridge schema and checks all of its screen f
         build(
           type === 1
             ? { ...story, narration: ['This demo collects', 'the details.'] }
-            : { ...common, screen: { ...screens[type], ...bad[type] } },
+            : { ...raw, screen: { ...screens[type], ...bad[type] } },
         ),
       /kit checks/,
     );
@@ -651,12 +796,15 @@ test('each service selects a strict bridge schema and checks all of its screen f
       assert.throws(() => build({ ...raw, next: claim }), /kit checks/);
     }
   }
+  const searchAnswer = exampleAnswers.find((a) => a.type === 5)!.raw;
   const search = (screen: object, facts: string[] = []) =>
-    buildFlowScript({ ...common, screen }, context(5, facts), (s) => s);
+    buildFlowScript({ ...searchAnswer, screen }, context(5, facts), (s) => s);
+  const offer = searchAnswer.screen!;
+  assert.equal(search(offer, facts).review?.draftOnly, false);
   // No website facts: the AI screen is discarded for the fixed general example, not refused.
-  assert.doesNotMatch(JSON.stringify(search(screens[5]).demo), /Manama|tour/i);
-  assert.throws(() => search(screens[5], ['No walking tours in Manama.']), /kit checks/);
-  assert.throws(() => search({ ...screens[5], enquiry: 'X'.repeat(69) }, facts), /kit checks/);
+  assert.doesNotMatch(JSON.stringify(search(offer).demo), /network roll-out/i);
+  assert.throws(() => search(offer, ['We do not provide network roll-out.']), /kit checks/);
+  assert.throws(() => search({ ...offer, enquiry: 'X'.repeat(69) }, facts), /kit checks/);
   const fallback = search({ offer: '', area: '', enquiry: 'Details please' });
   assert.doesNotMatch(JSON.stringify(fallback.demo), /Manama|tour|WhatsApp/i);
   assert.equal(fallback.demo.nextTime, undefined);
@@ -1056,6 +1204,10 @@ test('one explicit script call, project and video gates, four private takes, wor
   const { channel, ask, sample, siteRule, attachments, ...baseStory } = story;
   answer = {
     ...baseStory,
+    narration: [
+      'This demo pairs three visitors with this week',
+      'so your team can check the tour schedule.',
+    ],
     screen: {
       offer: 'Tour',
       area: '',

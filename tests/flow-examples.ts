@@ -71,9 +71,9 @@ function response(
 export const exampleAnswers = [
   response(
     1,
-    'appointment',
+    'dental care',
     'The assistant asks when two adults would prefer an appointment for dental care.',
-    ['Two adults need a dental care appointment.', 'What details should I send?'],
+    ['We’re two adults looking for dental appointments.', 'What details should I send?'],
     ['This demo assistant asks about timing', 'so reception can check availability.'],
     ['Two adults prefer a morning appointment.', 'I’ll check availability.'],
     'Appointment enquiry',
@@ -84,7 +84,7 @@ export const exampleAnswers = [
     'Check availability',
     {
       channel: 'WhatsApp',
-      ask: 'What time of day would suit you?',
+      ask: 'What time would you prefer?',
       sample: 'Morning, please.',
       attachments: [],
       siteRule: '',
@@ -102,10 +102,10 @@ export const exampleAnswers = [
     'Compare air and sea freight',
     {
       items: [
-        { source: 'Email', detail: 'Freight quotation request' },
-        { source: 'Web form', detail: 'Two pallets' },
-        { source: 'Spreadsheet row', detail: 'Air and sea options' },
-        { source: 'Message', detail: 'Flexible delivery' },
+        { source: 'Email', detail: 'Shipment F24 · Freight quotation request' },
+        { source: 'Web form', detail: 'Shipment F24 · Two pallets' },
+        { source: 'Spreadsheet row', detail: 'Shipment F24 · Air and sea options' },
+        { source: 'Message', detail: 'Shipment F24 · Flexible delivery' },
       ],
     },
   ),
@@ -138,7 +138,7 @@ export const exampleAnswers = [
     'Book a Tour',
     'A parent uses Book a Tour to ask whether Elementary faculty can join a visit.',
     ['We’d like to visit the school.', 'Could we meet the teachers too?'],
-    ['This demo connects two choices', 'so your team can check who can join.'],
+    ['This demo pairs the tour and faculty request', 'so your team can check who can join.'],
     ['An Elementary tour and a request', 'to meet faculty. I’ll check who’s available.'],
     'Tour request',
     [
@@ -160,10 +160,7 @@ export const exampleAnswers = [
     'network roll-out',
     'A buyer searches for network roll-out and asks what plans to send for two sites.',
     ['We’re planning a network roll-out.', 'What should we send for a quote?'],
-    [
-      'This demo shows how a buyer searching for network roll-out',
-      'can ask which plans to send for two sites.',
-    ],
+    ['This demo gives your team the two-site brief', 'and the buyer’s question about plans.'],
     ['A network roll-out for two sites.', 'I’ll check which plans we need.'],
     'Plans for a quote',
     [
@@ -182,7 +179,7 @@ export const exampleAnswers = [
     'Lettings',
     'A sample Lettings post gives a tenant a listing reference to ask about a viewing.',
     ['I’d like to see this rental.', 'Which agent handles the listing?'],
-    ['This demo links a post to a message', 'so your team can check the agent.'],
+    ['This demo links the viewing to listing L24', 'so your team can check the agent.'],
     ['A viewing for listing L24.', 'I’ll check which agent handles it.'],
     'Lettings enquiry',
     [row('Request', 'Viewing'), row('Reference', 'Listing L24')],
@@ -191,7 +188,7 @@ export const exampleAnswers = [
       offer: 'Lettings',
       headline: 'The agent who holds a listing is the one to call',
       reference: 'Listing L24',
-      message: 'Which agent handles a viewing for listing L24?',
+      message: 'I’d like a viewing for listing L24. Which agent handles it?',
     },
   ),
   response(
@@ -234,3 +231,45 @@ export const exampleAnswers = [
     },
   ),
 ];
+
+export function activeAutoAnswer(siteLine: string, rule: string) {
+  return {
+    basis: 'insurance accident repair',
+    story: 'A driver asks what to send for an insurance accident repair.',
+    customerScene: 'Driver with a phone in daylight, age 32, wearing a light blue shirt.',
+    advisorScene: 'Service advisor with a tablet in a workshop in morning light, age 38.',
+    customer: ['I have the police report.', 'What should I send for insurance repairs?'],
+    narration: [
+      'This demo collects the repair details',
+      'and puts them in one summary for your team.',
+    ],
+    advisor: ['The report and photos are here.', "I'll check the insurer details next."],
+    day: 'Sunday',
+    time: '10:40',
+    plainFact: 'Workshop closed',
+    nextDay: 'Monday',
+    nextTime: '8:00 AM',
+    channel: 'WhatsApp',
+    staffRole: 'Service advisor',
+    siteLine,
+    ask: 'Please send your insurer’s name, the report, car details and photos. Can you drive it?',
+    sample: 'Orient. 2021 Lexus RX. I can drive it.',
+    attachments: [
+      { kind: 'pdf', label: 'Police report' },
+      { kind: 'photo', label: 'Damage and full-car photos' },
+    ],
+    siteRule: rule,
+    title: 'Repair enquiry',
+    rows: [
+      { icon: 'pending', label: 'Insurer', value: 'Orient', note: 'Garage check pending' },
+      {
+        icon: 'pdf',
+        label: 'Sent by the driver',
+        value: 'Police report',
+        note: 'Damage and full-car photos',
+      },
+      { icon: 'car', label: 'Car', value: '2021 Lexus RX', note: 'I can drive it.' },
+    ],
+    next: 'Check garage eligibility with the insurer',
+  };
+}

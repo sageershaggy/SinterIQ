@@ -40,6 +40,47 @@ test('the Flow end card carries the fixed Innovista sender email and site below 
   assert.doesNotMatch(html, /Next morning/);
 });
 
+test('Flow draws the sample and driver attribution only for the matching reply', () => {
+  const html = readFileSync(new URL('page/flow.html', import.meta.url), 'utf8');
+  const script = html.split('<script>')[1].split('</script>')[0];
+  const node = () => ({
+    children: [],
+    append(child) {
+      this.children.push(child);
+    },
+    before(child) {
+      this.children.push(child);
+    },
+  });
+  const draw = (text, attachments) => {
+    const next = node();
+    const document = {
+      querySelector: (s) => (s === '#sum .next' ? next : node()),
+      createElement: node,
+      getElementById: () => ({ content: { cloneNode: node } }),
+    };
+    const data = {
+      chat: [{}, {}, { text, attachments }],
+      rows: [
+        { icon: 'pdf', value: 'Police report', note: 'Damage and full-car photos' },
+        { icon: 'car', value: '2021 Lexus RX', note: 'I can drive it.' },
+      ],
+    };
+    runInNewContext(
+      script + '\ndemo = data; buildSummary("Check garage eligibility with the insurer");',
+      { window: {}, document, data },
+    );
+    const content = (el) => (el.textContent || '') + el.children.map(content).join('');
+    return content(next);
+  };
+  const summary = draw('Orient. 2021 Lexus RX. I can drive it.', [
+    { kind: 'pdf', label: 'Police report' },
+  ]);
+  assert.match(summary, /Police report \(sample\)/);
+  assert.match(summary, /Driver says it can be driven/);
+  assert.doesNotMatch(draw('Orient.', []), /sample|Driver says/);
+});
+
 test('refuses a job that is not safe before it starts any work', async (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), 'video-test-'));
   const p = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], {
