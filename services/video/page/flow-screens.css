@@ -114,7 +114,7 @@
 }
 .scene .field {
   border: 3px solid #cbd2d6;
-  min-height: 204px;
+  min-height: 270px;
   margin: 28px 0;
 }
 .scene .field .value {
@@ -201,7 +201,7 @@
   margin: 0;
 }
 .scene .checklist {
-  min-height: 152px;
+  min-height: 196px;
   font-size: 43px;
 }
 .scene .checkmark {
@@ -234,7 +234,7 @@
   background: var(--yellow);
 }
 .scene .lane {
-  min-height: 248px;
+  min-height: 282px;
   font-size: 43px;
   border-radius: 25px;
 }
@@ -282,7 +282,7 @@
   height: 160px;
   display: grid;
   place-items: center;
-  margin: 140px auto 40px;
+  margin: 74px auto 40px;
   font-size: 100px;
   border-radius: 50%;
   background: var(--yellow);

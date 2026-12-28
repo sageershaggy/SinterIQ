@@ -50,12 +50,17 @@ function buildScreen({ type, company, lanes, demo: { screen: s }, timing: { sum 
     const el = panel(start);
     name(el);
     add(el, 'heading', 'Make an enquiry');
-    field(el, 'Your enquiry', s.enquiry, start + 0.055, 0.145);
+    const parts =
+      type === 5 && s.enquiry.endsWith('?') ? s.enquiry.split(/(?<=\.)\s+(?=[^.]+$)/) : [];
+    if (parts.length === 2) {
+      field(el, 'Project', parts[0], start + 0.045, 0.09);
+      field(el, 'Your question', parts[1], start + 0.15, 0.13);
+    } else field(el, 'Your enquiry', s.enquiry, start + 0.055, 0.145);
     if (s.preference) field(el, 'Preference', s.preference, start + 0.22, 0.09);
-    const button = add(el, 'action', 'Review enquiry');
+    const button = add(el, 'action', 'Submit enquiry');
     press(button, 0.88);
     tween(0.925, 0.025, (p) => {
-      button.firstChild.data = p > 0.5 ? 'Ready for review  ✓' : 'Review enquiry';
+      button.firstChild.data = p > 0.5 ? 'Submitted for review  ✓' : 'Submit enquiry';
     });
   }
   function hero(parent, label, headline, cls = '') {
@@ -73,7 +78,7 @@ function buildScreen({ type, company, lanes, demo: { screen: s }, timing: { sum 
       add(card, 'eyebrow', item.source);
       const detail = add(card, 'value', board ? item.task : item.detail);
       fit(detail, detail.clientWidth, 100);
-      const y = i * (board ? 260 : 216) + 260;
+      const y = i * (items.length === 3 ? 308 : 235) + 260;
       card.style.top = y + 'px';
       if (board) {
         const owner = add(card, 'muted value', item.owner + ' · ' + item.date);
@@ -143,7 +148,8 @@ function buildScreen({ type, company, lanes, demo: { screen: s }, timing: { sum 
       centre.style.textAlign = 'center';
       add(centre, 'done', '✓');
       add(centre, 'heading', 'Done');
-      add(centre, '', 'Ready for team review');
+      for (const step of s.steps.slice(0, 2)) add(centre, 'paper', step.choice);
+      add(centre, 'muted value', 'Request pending team review');
       break;
     }
     case 5: {
@@ -168,8 +174,14 @@ function buildScreen({ type, company, lanes, demo: { screen: s }, timing: { sum 
       const el = panel();
       name(el);
       add(el, 'muted value', 'Sample post');
-      const post = hero(el, s.offer || 'General enquiry', s.headline || 'How can we help?', 'post');
+      const post = hero(
+        el,
+        s.offer || 'General enquiry',
+        s.headline || s.reference || 'How can we help?',
+        'post',
+      );
       fit(post.lastChild, 768, 355);
+      if (s.reference && s.headline) add(post, 'eyebrow', s.reference);
       const reply = add(el, 'reply');
       add(reply, 'muted', 'Direct message');
       add(reply, '', s.message);

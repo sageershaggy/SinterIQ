@@ -49,7 +49,12 @@ function checkScreen(type, s) {
     case 5:
       return check(optional(s.offer, 38) && optional(s.area, 28) && text(s.enquiry, 68));
     case 6:
-      return check(optional(s.offer, 38) && optional(s.headline, 78) && text(s.message, 80));
+      return check(
+        optional(s.offer, 38) &&
+          optional(s.headline, 78) &&
+          (s.reference === undefined || optional(s.reference, 24)) &&
+          text(s.message, 80),
+      );
     case 7:
       return check(list(s.tasks, 4, 5, (i) => text(i, 48) && !calendarDate.test(i)));
     case 8:

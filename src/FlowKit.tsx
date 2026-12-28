@@ -4,6 +4,7 @@ import { aiTaskInfo } from '../shared/ai-tasks';
 import {
   flowBand,
   internalStory,
+  openingBand,
   lanes,
   storyType,
   type FlowScreen,
@@ -35,7 +36,7 @@ function screenLines(s: FlowScreen) {
     ];
   if ('area' in s) return [[s.offer || 'Services', s.area].filter(Boolean).join(' '), s.enquiry];
   if ('message' in s)
-    return [s.offer || 'General enquiry', s.headline || 'How can we help?', s.message];
+    return [s.offer || 'General enquiry', s.headline, s.reference, s.message].filter(Boolean);
   if ('tasks' in s) return s.tasks;
   return s.updates.map((u, i) => [lanes[i], u.source, u.task, u.owner, u.date].join(' · '));
 }
@@ -178,11 +179,7 @@ function Shot({
       {live && (
         <p className="muted">
           {id === 's1'
-            ? kit.demo.day
-              ? [kit.demo.day, kit.demo.plainFact].filter(Boolean).join(' · ')
-              : internalStory(kit.story_type)
-                ? 'Next morning'
-                : 'Enquiry'
+            ? openingBand(kit.story_type, kit.demo)
             : [kit.demo.nextDay, kit.demo.nextTime, kit.demo.staffRole].filter(Boolean).join(' · ')}
         </p>
       )}
@@ -208,10 +205,7 @@ function Shot({
               ))}
             </p>
           ))}
-          <strong>
-            {kit.story_type === 7 ? 'Owner’s morning summary' : 'For team review'} ·{' '}
-            {kit.demo.title}
-          </strong>
+          <strong>For team review · {kit.demo.title}</strong>
           {kit.demo.rows.map((row, i) => (
             <p key={i}>{[row.label, row.value, row.note].filter(Boolean).join(' · ')}</p>
           ))}
@@ -464,6 +458,25 @@ export function FlowKitPanel({
             {kit.service} · {flowBand(kit.story_type, kit.demo.channel)}
           </h4>
           <p>{kit.story}</p>
+          {kit.review?.draftOnly && (
+            <Alert>
+              Draft only. Run Company DNA and make a kit with a supported task before assembly.
+            </Alert>
+          )}
+          {kit.review && (
+            <details>
+              <summary>Review website quotes and illustrative details</summary>
+              <p>{kit.review.illustrative}</p>
+              {kit.review.basis && <p>Task from the website · {kit.review.basis}</p>}
+              {kit.review.evidence.map(({ key, quote, url, source_id, uses }) => (
+                <p key={source_id + quote}>
+                  {key === 'tone' ? 'Headline style only' : uses.join(', ') || 'Context'} · “{quote}
+                  ” <br />
+                  {url}
+                </p>
+              ))}
+            </details>
+          )}
           <p className="muted">
             Illustrative example · Check the facts and the words in each recording. Use fictional
             adults only. Aim for five seconds of dialogue per clip and a total under 44 seconds,
@@ -485,7 +498,7 @@ export function FlowKitPanel({
               <button
                 type="button"
                 className="button primary"
-                disabled={locked || count !== 4}
+                disabled={locked || count !== 4 || kit.review?.draftOnly}
                 onClick={() =>
                   void mutate('Starting assembly…', '/assemble', { revision: kit.revision })
                 }

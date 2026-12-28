@@ -73,7 +73,11 @@ function script(row: Row): FlowScript {
         { sender: 'customer', time: '10:40', text: shots.s1.captions.join(' ') },
         { sender: 'assistant', time: '10:40', text: ask },
         { sender: 'customer', time: '10:41', text: sample },
-        { sender: 'assistant', time: '10:41', text: 'Thank you. The team will review this.' },
+        {
+          sender: 'assistant',
+          time: '10:41',
+          text: 'Thank you. Your request is ready for review.',
+        },
       ],
       title: 'Customer enquiry',
       rows: [{ icon: 'detail', label: 'Details supplied', value: sample, note: '' }],
@@ -161,7 +165,12 @@ function format(file: Express.Multer.File | undefined, id: ShotId) {
 }
 
 export function buildAssembly(db: DB, row: Row, lead: Lead): FlowAssembly {
-  const { company, demo, next, shots, story_type } = script(row);
+  const { company, demo, next, shots, story_type, review } = script(row);
+  if (review?.draftOnly)
+    throw new HttpError(
+      409,
+      'Run Company DNA and make a kit with a supported task before assembly.',
+    );
   const files = uploads(row);
   const takes = shotIds.map((id) => {
     const take = files[id];
@@ -454,6 +463,7 @@ export function installFlowKits(
     const access = scope(req, true);
     const { revision: seen, on } = z.strictObject({ revision, on: z.boolean() }).parse(req.body);
     const row = editable(access.row, seen);
+    if (on && script(row).review?.draftOnly) throw new HttpError(409, 'This kit is a draft only.');
     if (on && (row.state !== 'READY' || !row.file || !fs.existsSync(moviePath(db, row.file))))
       throw new HttpError(409, 'Assemble a video first.');
     const token = on ? randomBytes(32).toString('hex') : null;

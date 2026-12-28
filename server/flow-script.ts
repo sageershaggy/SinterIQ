@@ -10,8 +10,11 @@ import {
   type StoryType,
 } from '../shared/flow-kit';
 import type { Lead } from '../shared/types';
-import type { DB } from './database';
-import { answersForEmail } from './dna';
+import { websiteKey, type DB } from './database';
+import { answersForEmail, getLatestDnaRun } from './dna';
+import { quoteFinder } from './dna-proof';
+import { safeWebsiteUrl } from './enrich';
+import { approvedSiteLine, claimSource } from './flow-approved';
 import { providerPrivacy, providerScreen } from './email-projection';
 import { contactNames, namesPerson } from './person-record';
 import { reportsCapture } from './capture-rule';
@@ -23,18 +26,20 @@ No personal or contact details, real people, sensitive data, advice, prices, sta
 story: one sentence showing the team's work in this example. day: a weekday explicitly supported by a quote, otherwise empty. time: illustrative HH:MM in 24-hour time. plainFact: a permitted closure only if the quotes explicitly close that day, else empty. nextDay and nextTime: next published opening weekday and h:mm AM/PM, or "Next morning" with the quoted daily opening time if available, otherwise empty time. Never invent weekdays or use calendar dates anywhere, including rows and tasks. Use Today, Yesterday or This week. staffRole: a short job title, default Coordinator. siteLine: optional complete verbatim sentence explaining why details matter, otherwise empty. No risk language anywhere else.
 customerScene and advisorScene: visual directions for the first and second actors. One fictional adult each, aged 25-55. Clothing, gesture, natural light and setting should fit their work and the moment. No dialogue, real people, screens facing camera or branding.
 customer, narration and advisor: two short caption phrases each, together one natural spoken line of at most 20 words. customer is the FIRST actor even for staff stories. Narration starts "This demo" and describes the summary. The second actor acknowledges two details then says what to check next.
-title: short summary heading. rows: one to three groups of supplied details, with label, value, optional note (empty string when absent) and matching icon. Distinguish samples from pending checks. next: one internal review step, never a promise.
-For quoted fields use only a complete exact sentence for headline and exact short phrases for services, offer and task. Use empty strings or an empty list if missing. Never use a fragment that changes the meaning.`;
+title: short summary heading. rows: two or three groups of supplied details, with label, value, optional note (empty string when absent) and matching icon. Distinguish samples from pending checks. next: one internal review step, never a promise.
+For quoted fields use only a complete exact sentence for headline and exact short phrases for services, offer and task. Use empty strings or an empty list if missing. Never use a fragment that changes the meaning. Show the selected service at work. Start with a real task from \`facts\` in a believable moment. Without hours, stage customer enquiries late evening and omit the weekday. What is already in hand? What does the buyer need to send or the owner need to decide? Show two concrete, non-sensitive sample values. Carry both unchanged into rows. Narrate what your team can now check. Next morning, have staff say both values naturally and repeat the check in \`next\`. For example, “An Elementary tour and a request to meet faculty. I’ll check who’s available.” Never say “I have the details”. Omit promises even inside quotes.
+basis: copy a short task or service phrase from facts into basis and into story. If unsupported leave basis empty for a generic draft. tone is style only, never evidence. Only a non-claim headline can use a complete tone quote. For siteLine you may also copy approvedLine exactly.
+Use two distinct row values verbatim from the customer's own messages or submitted form, chosen options, source cards, handled tasks or board tasks. Never use the search, assistant or post as submitted information. Repeat the first two values verbatim in advisor, then say “I’ll” plus next verbatim. Start next with Check, Compare, Review or Verify. Use notes only for submitted text, pending checks or board owner and date. For an owner review omit the day and use the morning. For a customer with no published hours use 22:20 and evening lighting.`;
 
 const directions: Record<StoryType, string> = {
-  1: 'Customer asks what to send. Narration must say assistant. Use a listed channel or Message. ask requests up to four non-sensitive items from the form or instructions, sample supplies them. Attachments only for requested PDFs or photos, with short sample labels. siteRule is a complete verbatim instruction or empty. End title with enquiry.',
-  2: 'Staff gather one request. Supply 3-4 distinct source cards with a short detail each, combining into one summary.',
-  3: 'Customer explores a fresh concept. Supply a quoted headline, two or three distinct listed services (or []), then a sample enquiry and preference for the form.',
-  4: 'Customer completes one listed task (booking, quote, order status or check-in). Give exactly three steps, each a label and an illustrative choice. Done means the request is complete, never a confirmed booking.',
-  5: 'Write a buyer search using a short quoted service as offer plus a city or country as area, especially for B2B. Use searchArea from IMT for the query only, otherwise a quoted city or country, otherwise empty. Never add "near me" for B2B or assume walk-in service. The buyer taps a sample result. Supply a sample enquiry. No other names, order or visibility claims.',
-  6: 'Customer sees a concept social post for a listed offer with a quoted headline. Supply an incoming message asking about the offer.',
-  7: 'Owner looks at the morning inbox. Supply four or five different handled tasks such as a call note, invoice, booking confirmation or reminder for the morning summary.',
-  8: 'Staff organise a project. Supply three updates in order To do, In progress, Done. Each has a source, short task, owner role (never a name) and relative date (Today, Yesterday or This week).',
+  1: 'Customer asks what to send. Narration must say assistant. Use a listed channel or Message. ask requests up to four non-sensitive items from the form or instructions, sample supplies them. Attachments only for requested PDFs or photos, with short sample labels. siteRule is a complete verbatim instruction or empty. End title with enquiry. Ask only for missing items. Use the quoted channel for this request.',
+  2: 'Staff gather one request. Supply 3-4 distinct source cards with a short detail each, combining into one summary. Combine values for one case across sources. Identify one decision the combined details support.',
+  3: 'Customer explores a fresh concept. Supply a quoted headline, two or three distinct listed services (or []), then a sample enquiry and preference for the form. Follow one listed service into the form. Show how the preference guides the next check.',
+  4: 'Customer completes one listed task (booking, quote, order status or check-in). Give exactly three steps, each a label and an illustrative choice. Done means the request is complete, never a confirmed booking. Carry two choices into a pending request.',
+  5: 'Write a buyer search using a short quoted service as offer plus a city or country as area, especially for B2B. Use searchArea from IMT for the query only, otherwise a quoted city or country, otherwise empty. Never add "near me" for B2B or assume walk-in service. The buyer taps a sample result. Supply a sample enquiry. No other names, order or visibility claims. Put the project context and question in the enquiry. Summarise only submitted details.',
+  6: 'Customer sees a concept social post for a listed offer with a quoted headline. Supply an incoming message asking about the offer. Use reference for a short illustrative post identifier repeated in the message, otherwise empty. Tie the message to one visible post detail. Skip awkward snippets.',
+  7: 'Owner looks at the morning inbox. Supply four or five different handled tasks such as a call note, invoice, booking confirmation or reminder for the morning summary. Separate completed tasks from one outstanding decision grounded in the listed work.',
+  8: 'Staff organise a project. Supply three updates in order To do, In progress, Done. Each has a source, short task, owner role (never a name) and relative date (Today, Yesterday or This week). Have the responsible role answer the owner’s question using two board entries.',
 };
 
 const line = (n: number, min = 2) =>
@@ -55,6 +60,7 @@ const days = [
   'Sunday',
 ] as const;
 const common = z.strictObject({
+  basis: line(70, 0),
   story: line(320),
   customerScene: line(400),
   advisorScene: line(400),
@@ -119,7 +125,9 @@ const schemas = {
     }),
   }),
   5: common.extend({ screen: z.strictObject({ offer, area: line(28, 0), enquiry }) }),
-  6: common.extend({ screen: z.strictObject({ offer, headline, message: line(80) }) }),
+  6: common.extend({
+    screen: z.strictObject({ offer, headline, reference: line(24, 0), message: line(80) }),
+  }),
   7: common.extend({ screen: z.strictObject({ tasks: z.array(line(48)).min(4).max(5) }) }),
   8: common.extend({
     screen: z.strictObject({
@@ -149,6 +157,135 @@ export function flowAnswerSchema(type: StoryType) {
 
 const unsafe =
   /@|https?:|www\.|\b[\w-]+\.[a-z]{2,}\b|\d(?:[\s.()/+-]*\d){6}|\p{Sc}|%|\b(?:humaira|nika|guarantee[ds]?|passport|password|credit card|payment card|medical records?|emirates id)\b/iu;
+// Rank for the selected screen before allocating the bounded quote budget.
+// Prefer one match for each distinct slot before taking extra examples.
+const evidenceSlots: Record<StoryType, RegExp[]> = {
+  1: [
+    /\b(whatsapp|e-?mail|\w+ form)\b/i,
+    /\b(send|submit|attach|bring|booking|appointment|request)\b/i,
+    /\b(daily|closed|hours|opens?)\b/i,
+    /\b(reception|availability|insurer|documents?|photos?)\b/i,
+  ],
+  2: [
+    /\b(rout\w*|approval|review|quotation|options)\b/i,
+    /\b(details|submit|shipment|request|order)\b/i,
+    /\b(handle|operations|process|services?)\b/i,
+  ],
+  3: [
+    /\b(forms?|interest|enquir\w*)\b/i,
+    /\b(services?|workshops?|programmes?|courses?)\b/i,
+    /\b(offer|provide|therapy|support)\b/i,
+  ],
+  4: [
+    /\b(book\w*|quote|order status|check[ -]?in)\b/i,
+    /\b(visit|arrange|meet|choose|apply|submit\w*)\b/i,
+    /\b(level|elementary|options|select)\b/i,
+  ],
+  5: [
+    /\b(provide|services?|supply|specialise|operators?)\b/i,
+    /\b(questions?|enquir\w*|quote|request)\b/i,
+  ],
+  6: [
+    /\b(post|listed|launch\w*|new|introducing)\b/i,
+    /\b(services?|offer|rent|sale|lettings)\b/i,
+    /\b(agent|listing|contact|message)\b/i,
+  ],
+  7: [
+    /\b(shortlisting|timesheets?|verification|administration|invoices?|reminders?|checks?)\b/i,
+    /\b(staffing|contracts?|bookings?|appointments?|enquir\w*)\b/i,
+  ],
+  8: [
+    /\b(milestones?|timelines?|plans?|schedules?|deadlines?)\b/i,
+    /\b(projects?|construction|repairs?|experts?|services?)\b/i,
+    /\b(submit|request|enquir\w*)\b/i,
+  ],
+};
+// Only a staff member describing an internal check may use “I’ll”.
+const promises =
+  /\b(?:will|shall|promise\w*|commit(?:s|ted)? to|assure\w*|we['’]ll|you['’]ll|they['’]ll|(?:he|she|it)['’]ll|i['’]ll(?! (?:check|compare|review|verify)\b)|(?:booking|appointment|availability|reservation) (?:is )?confirmed|confirmed (?:appointment|reservation)|within \d+ (?:business )?(?:hours?|minutes?|days?))\b/i;
+function selectEvidence(
+  db: DB,
+  lead: Lead,
+  type: StoryType,
+  safe: (s: string) => boolean,
+  screen: (s: string) => string,
+) {
+  const find = quoteFinder(db, lead);
+  const answers = answersForEmail(db, lead, find);
+  const style =
+    type === 3 || type === 6
+      ? getLatestDnaRun(db, lead.project_id, lead.id)?.answers.find(
+          (a) => a.found && a.question_key === 'tone',
+        )
+      : undefined;
+  const slots = evidenceSlots[type];
+  const candidates = answers.flatMap((a) =>
+    a.evidence.map((e) => ({ key: a.question_key, quote: e.quote, page: e.page })),
+  );
+  for (const e of style?.evidence ?? []) {
+    const page = find(e.quote, e.source_id);
+    if (page) candidates.push({ key: 'tone', quote: e.quote, page });
+  }
+  // The approved edit also appears as a page fact outside the DNA answers.
+  if (type === 1 && websiteKey(lead.website) === 'activeauto.me') {
+    const page = find(claimSource);
+    if (page && approvedSiteLine(lead.name, page.url, claimSource))
+      candidates.unshift({ key: 'siteLine', quote: claimSource, page });
+  }
+  const ranked = candidates
+    .flatMap(({ key, quote: raw, page }) => {
+      // Isolate opening hours when the same quote also includes a street address.
+      const quote =
+        raw.match(
+          /(?:^|[·|]\s*)(Daily\s+\d{1,2}(?::\d\d)?\s*[ap]m\s*[-–—]\s*\d{1,2}(?::\d\d)?\s*[ap]m)\s*$/i,
+        )?.[1] ?? raw.trim();
+      const url = safeWebsiteUrl(page.url).split(/[?#]/)[0];
+      if (
+        /(?:\d+ years of|\d+,\d{3}|Head of|, [A-Z][a-z]+ [A-Z][a-z]+ (?:Head|Director))/.test(
+          quote,
+        ) ||
+        !url ||
+        screen(url) !== url ||
+        /@|\[redacted\]/i.test(url) ||
+        !safe(quote) ||
+        quote.length > 300 ||
+        /\[|(?:head of|contact|ask for|therapist|dr\.) [\p{Lu}][\p{L}]+ [\p{Lu}][\p{L}]+|\b(?:Street|Tower|(?:First|Second|Ground|\d+\w*) Floor|Suite|Mall|Building \d+|P\.?O\.? Box)\b/iu.test(
+          quote,
+        ) ||
+        promises.test(quote) ||
+        /\bi['’]ll\b/i.test(quote) ||
+        claims.test(quote) ||
+        failureStory.test(quote) ||
+        calendarDate.test(quote)
+      )
+        return [];
+      const score =
+        (key === 'siteLine' ? 100 : 0) +
+        slots.filter((r) => r.test(quote)).length * 10 +
+        (key === 'how_sell' ? 3 : key === 'offer' ? 2 : key === 'who' ? 1 : 0);
+      return [{ key, quote, url, source_id: page.id, score }];
+    })
+    .sort((a, b) => b.score - a.score);
+  const unique = new Set<string>();
+  const evidence: Omit<(typeof ranked)[number], 'score'>[] = [];
+  const ordered = [
+    ...slots.map((r) => ranked.find((c) => c.key !== 'tone' && r.test(c.quote))),
+    ...ranked,
+  ];
+  for (const c of ordered) {
+    if (
+      !c ||
+      unique.has(c.quote) ||
+      evidence.filter((e) => (e.key === 'tone') === (c.key === 'tone')).length >=
+        (c.key === 'tone' ? 2 : 8)
+    )
+      continue;
+    unique.add(c.quote);
+    evidence.push({ quote: c.quote, key: c.key, url: c.url, source_id: c.source_id });
+  }
+  return { answers, evidence };
+}
+
 export function flowContext(
   db: DB,
   lead: Lead,
@@ -157,20 +294,28 @@ export function flowContext(
 ) {
   const screen = providerScreen(providerPrivacy(db, lead));
   const safe = (s: string) => s === screen(s) && !unsafe.test(s) && !reportsCapture(s);
+  const displayNames: Record<string, [string, string]> = {
+    'djis.edu.sa': ['Dar Jana International School', 'Dar Jana'],
+    'agrl.co.uk': ['Advance Global Recruitment Ltd', 'AGR'],
+    'mcconeproperties.com': ['Mccone Properties', 'McCone Properties'],
+    'ntsme.ae': ['Nts', 'NTS'],
+  };
+  const alias = displayNames[websiteKey(lead.website)];
   const company =
     line(60, 1).safeParse(lead.name).success &&
     safe(lead.name) &&
     !namesPerson(lead, contactNames(db, lead))
-      ? lead.name
+      ? alias && alias[0] === lead.name && safe(alias[1])
+        ? alias[1]
+        : lead.name
       : 'your team';
-  const answers = answersForEmail(db, lead);
-  const quotes = answers.flatMap((a) =>
-    a.evidence.filter((e) => e.page && safe(e.quote)).map((e) => e.quote),
-  );
-  // Do not turn a clipped quote into a complete site instruction.
-  const facts = [
-    ...new Set(quotes.map((q) => (q.length <= 300 ? q : q.slice(0, 299) + '…'))),
-  ].slice(0, 6);
+  const { answers, evidence } = selectEvidence(db, lead, story_type, safe, screen);
+  const facts = evidence.filter((e) => e.key !== 'tone').map((e) => e.quote);
+  const tone = evidence.filter((e) => e.key === 'tone').map((e) => e.quote);
+  const approvedLine = evidence
+    .filter((e) => e.key !== 'tone')
+    .map((e) => approvedSiteLine(company, e.url, e.quote))
+    .find(Boolean);
   const companyFacts = answers
     .filter(
       (a) =>
@@ -190,6 +335,9 @@ export function flowContext(
     company,
     ...(searchArea ? { searchArea } : {}),
     facts,
+    tone,
+    evidence,
+    approvedLine,
     companyFacts,
     story_type,
     service: {
@@ -255,6 +403,23 @@ function strings(value: unknown): string[] {
   return Object.values(value).flatMap(strings);
 }
 
+function whole(text: string, value: string) {
+  const words = value.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
+  return (
+    !!value && new RegExp('(?<![\\p{L}\\p{N}])' + words + '(?![\\p{L}\\p{N}])', 'iu').test(text)
+  );
+}
+function listedPhrase(facts: string[], phrase: string) {
+  return facts.some((f) =>
+    f
+      .split(/(?<=[.!?])\s+|\n/)
+      .some(
+        (s) =>
+          whole(s, phrase) &&
+          !/\b(?:no|never|not|without|except|unavailable|don't|doesn't)\b/i.test(s),
+      ),
+  );
+}
 function checkedScreen(
   screen: FlowScreen,
   facts: string[],
@@ -262,27 +427,15 @@ function checkedScreen(
   searchArea?: string,
 ) {
   const listed = (phrase: string) => {
-    if (!phrase) return;
-    // Require whole words in a single quote, never pieces of a negative statement.
-    const words = phrase.toLowerCase().replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
-    const match = new RegExp('(?<![\\p{L}\\p{N}])' + words + '(?![\\p{L}\\p{N}])', 'iu');
-    if (
-      !facts.some((f) =>
-        f
-          .split(/(?<=[.!?])\s+|\n/)
-          .some(
-            (s) =>
-              match.test(s) &&
-              !/\b(?:no|never|not|without|except|unavailable|don't|doesn't)\b/i.test(s),
-          ),
-      )
-    )
-      throw reject();
+    if (phrase && !listedPhrase(facts, phrase)) throw reject();
   };
   function distinct(values: string[]) {
     if (new Set(values.map((v) => v.toLowerCase())).size !== values.length) throw reject();
   }
-  if ('items' in screen) distinct(screen.items.map((i) => i.source));
+  if ('items' in screen) {
+    distinct(screen.items.map((i) => i.source));
+    distinct(screen.items.map((i) => i.detail));
+  }
   if ('tasks' in screen) distinct(screen.tasks);
   if ('updates' in screen) distinct(screen.updates.map((u) => u.task));
   if ('steps' in screen) {
@@ -299,11 +452,80 @@ function checkedScreen(
   }
   if ('offer' in screen) listed(screen.offer);
   if ('area' in screen) {
+    if (!screen.enquiry.endsWith('?')) throw reject();
     if (!screen.area && screen.offer) screen.area = searchArea || '';
     if (/\bnear\s+me\b/i.test(screen.offer + ' ' + screen.area)) throw reject();
     if (screen.area !== searchArea) listed(screen.area);
   }
-  if ('message' in screen && !screen.message.endsWith('?')) throw reject();
+  if (
+    'message' in screen &&
+    (!screen.message.endsWith('?') ||
+      (screen.reference && !whole(screen.message, screen.reference)))
+  )
+    throw reject();
+}
+
+// Only the fields actually supplied by the first actor count. In particular,
+// the typed query, sample search results and a bot's questions never count.
+function submitted(s: FlowScreen): string[] {
+  if ('items' in s) return s.items.map((i) => i.detail);
+  if ('steps' in s) return s.steps.slice(0, 2).map((i) => i.choice);
+  if ('tasks' in s) return s.tasks;
+  if ('updates' in s) return s.updates.map((i) => i.task);
+  if ('message' in s) return [s.message];
+  if ('preference' in s) return [s.enquiry, s.preference];
+  return [s.enquiry];
+}
+function checkHandoff(fields: z.infer<(typeof schemas)[StoryType]>) {
+  const values = fields.rows.map((r) => r.value);
+  const received =
+    'screen' in fields
+      ? submitted(fields.screen)
+      : [fields.customer.join(' '), fields.sample, ...fields.attachments.map((a) => a.label)];
+  const advisor = fields.advisor.join(' ');
+  // For multi-source screens, neither the same source twice nor a final
+  // confirmation step counts as two choices.
+  if (
+    'screen' in fields &&
+    received.length > 1 &&
+    !received.some(
+      (a, i) =>
+        whole(a, values[0]) && received.some((b, j) => i !== j && values[1] && whole(b, values[1])),
+    )
+  )
+    throw reject();
+  const board =
+    'screen' in fields && 'updates' in fields.screen ? fields.screen.updates : undefined;
+  for (const { note, icon, value } of fields.rows) {
+    if (!note || received.some((v) => whole(v, note))) continue;
+    if (board?.some((u) => whole(u.task, value) && note === u.owner + ' · ' + u.date)) continue;
+    if (icon !== 'pending' || !/\b(?:pending|to check|to review|to verify)\b/i.test(note))
+      throw reject();
+  }
+  const check = fields.next.replace(/[.!]$/, '');
+  if (
+    values.length < 2 ||
+    values.some(
+      (value, i) =>
+        /^(?:(?:the |a )?[\w-]+ )?(?:details|preferences?|request|enquiry|information|notes?|updates?|supplied|received|provided|for review)$/i.test(
+          value,
+        ) ||
+        values.some((v, j) => i !== j && whole(v, value)) ||
+        !received.some((v) => whole(v, value)),
+    ) ||
+    !values.slice(0, 2).every((v) => whole(advisor, v)) ||
+    !/^(?:check|compare|review|verify) .+/i.test(check) ||
+    !advisor
+      .replace(/’/g, "'")
+      .replace(/[.!]$/, '')
+      .toLowerCase()
+      .endsWith("i'll " + check.replace(/’/g, "'").toLowerCase()) ||
+    /\bi have the details\b|\bi['’]ll review (?:the |your )?(?:request|details|notes|next step)\b/i.test(
+      advisor,
+    ) ||
+    (board && fields.staffRole !== board[0].owner)
+  )
+    throw reject();
 }
 
 // No website evidence means even plausible industry-specific dialogue could be invented.
@@ -388,14 +610,27 @@ function generalExample(type: StoryType) {
 
 export function buildFlowScript(
   raw: unknown,
-  input: Omit<ReturnType<typeof flowContext>, 'companyFacts'>,
+  input: Pick<
+    ReturnType<typeof flowContext>,
+    'company' | 'facts' | 'story_type' | 'service' | 'searchArea'
+  > &
+    Partial<Pick<ReturnType<typeof flowContext>, 'tone' | 'evidence' | 'approvedLine'>>,
   screen: (s: string) => string,
 ): FlowScript {
   const { company, facts, story_type: type, service } = input;
   const parsed = schemas[type].safeParse(raw);
   if (!parsed.success) throw reject();
-  const { day: proposedDay, time, nextDay, nextTime, plainFact, siteLine, ...fields } = parsed.data;
-  const copy = facts.length ? fields : generalExample(type);
+  const {
+    day: proposedDay,
+    time: proposedTime,
+    nextDay,
+    nextTime,
+    plainFact,
+    siteLine,
+    ...fields
+  } = parsed.data;
+  const draftOnly = !facts.length || !fields.basis;
+  const copy = draftOnly ? generalExample(type) : fields;
   const {
     story,
     customerScene,
@@ -426,9 +661,12 @@ export function buildFlowScript(
     reportsCapture(text) ||
     failureStory.test(text) ||
     claims.test(text) ||
+    promises.test(text) ||
+    /\bi['’]ll\b/i.test(strings({ ...prose, advisor: [], siteLine, rule }).join(' ')) ||
     calendarDate.test(text) ||
     days.some((d) => new RegExp('\\b' + d + '\\b', 'i').test(text) && !supportedDay(d)) ||
     unverified.test(body) ||
+    unverified.test(rule) ||
     !/^This demo\b/i.test(fields.narration[0]) ||
     (type === 1 &&
       (!fields.customer[1].endsWith('?') ||
@@ -440,14 +678,37 @@ export function buildFlowScript(
   )
     throw reject();
 
-  const quoted = (value: string) =>
+  const quoted = (value: string, sources = facts) =>
     !!value &&
     !value.endsWith('…') &&
-    facts.some((f) => f.split(/(?<=[.!?])\s+|\n/).some((s) => s.trim() === value));
-  // With no website facts the fixed general example replaces the AI copy, so its screen is not checked.
-  if (facts.length && 'screen' in fields) checkedScreen(fields.screen, facts, quoted, input.searchArea);
+    sources.some((f) => f.split(/(?<=[.!?])\s+|\n/).some((s) => s.trim() === value));
+  if (!draftOnly) {
+    if (
+      fields.basis.length < 3 ||
+      /^(the|and|for|our|your|their|with|this|service|details|request|information)$/i.test(
+        fields.basis,
+      ) ||
+      !listedPhrase(facts, fields.basis) ||
+      !whole(story, fields.basis)
+    )
+      throw reject();
+    if ('screen' in fields)
+      checkedScreen(
+        fields.screen,
+        facts,
+        (value) =>
+          quoted(value) ||
+          (quoted(value, input.tone ?? []) &&
+            !/\d|\b(?:best|leading|only|first|fastest|most|we (?:are|have|do|make|help))\b/i.test(
+              value,
+            )),
+        input.searchArea,
+      );
+    checkHandoff(parsed.data);
+  }
+  const staff = internalStory(type);
   const channel = 'channel' in copy ? copy.channel : 'Message';
-  const day = proposedDay && supportedDay(proposedDay) ? proposedDay : '';
+  const day = !staff && !draftOnly && proposedDay && supportedDay(proposedDay) ? proposedDay : '';
   const closed = new RegExp('\\b' + day + '\\s*[:–-]?\\s*closed(?= *[.\\n|;]| *$)', 'i');
   const place = plainFact.split(' ')[0];
   const showFact =
@@ -456,7 +717,7 @@ export function buildFlowScript(
     facts.some((f) => closed.test(f)) &&
     (plainFact === 'Closed' ||
       new RegExp('\\b' + place + '\\b', 'i').test([company, ...facts].join(' ')));
-  const showTime = day !== nextDay && opening(nextDay, nextTime, facts);
+  const showTime = !draftOnly && !staff && day !== nextDay && opening(nextDay, nextTime, facts);
   const route =
     channel === 'Web form'
       ? /\b(?:web|contact|enquiry) form\b/i
@@ -464,18 +725,66 @@ export function buildFlowScript(
         ? /\be-?mail\b/i
         : /\bwhatsapp\b/i;
   const medium = facts.some((f) => route.test(f)) ? channel : 'Message';
-  const staff = internalStory(type);
   const firstAction = staff
     ? 'Owner reviewing work updates'
     : type === 1
       ? 'Customer dictating an enquiry via ' + medium
       : 'Customer exploring the ' + flowBand(type).toLowerCase();
+  const hour = Number(proposedTime.split(':')[0]);
+  const time = staff
+    ? hour >= 6 && hour < 12
+      ? proposedTime
+      : '08:20'
+    : !day && hour < 20
+      ? '22:20'
+      : proposedTime;
   const [h, m] = time.split(':').map(Number);
-  const later = h + Math.floor((m + 1) / 60) + ':' + String((m + 1) % 60).padStart(2, '0');
+  const later = ((h + Math.floor((m + 1) / 60)) % 24) + ':' + String((m + 1) % 60).padStart(2, '0');
   const reviewDay = showTime ? nextDay : 'Next morning';
+  const displayLine =
+    !draftOnly && (quoted(siteLine) || siteLine === input.approvedLine) ? siteLine : '';
+  const evidence = (input.evidence ?? []).map((ref) => {
+    const { quote } = ref;
+    const uses: string[] = [];
+    const concept = 'screen' in copy ? copy.screen : undefined;
+    if (concept && 'headline' in concept && quoted(concept.headline, [quote]))
+      uses.push('Headline');
+    if (!draftOnly && ref.key !== 'tone') {
+      if (listedPhrase([quote], fields.basis)) uses.push('Story');
+      if (medium !== 'Message' && route.test(quote)) uses.push('Channel');
+      if (showTime && opening(nextDay, nextTime, [quote])) uses.push('Opening time');
+      if (day && whole(quote, day)) uses.push(showFact && closed.test(quote) ? 'Closure' : 'Day');
+      if (
+        displayLine &&
+        (quoted(displayLine, [quote]) || approvedSiteLine(company, ref.url, quote) === displayLine)
+      )
+        uses.push('Site line');
+      if ('siteRule' in copy && quoted(copy.siteRule, [quote])) uses.push('Instruction');
+      if (concept && 'services' in concept) {
+        for (const item of concept.services) if (listedPhrase([quote], item)) uses.push(item);
+      }
+      if (concept && 'task' in concept && listedPhrase([quote], concept.task)) uses.push('Task');
+      if (concept && 'offer' in concept && listedPhrase([quote], concept.offer)) uses.push('Offer');
+      if (
+        concept &&
+        'area' in concept &&
+        concept.area !== input.searchArea &&
+        listedPhrase([quote], concept.area)
+      )
+        uses.push('Area');
+    }
+    return { ...ref, uses };
+  });
   return {
     company,
     service: service.name,
+    review: {
+      draftOnly,
+      basis: draftOnly ? '' : fields.basis,
+      evidence,
+      illustrative:
+        'Dialogue, sample values, roles, timing and screen interactions are illustrative. Check them against the quoted work before recording.',
+    },
     story_type: type,
     story,
     next,
@@ -486,7 +795,7 @@ export function buildFlowScript(
       staffRole,
       nextDay: reviewDay,
       ...(showTime ? { nextTime } : {}),
-      ...(quoted(siteLine) ? { siteLine } : {}),
+      ...(displayLine ? { siteLine: displayLine } : {}),
       ...('screen' in copy ? { screen: copy.screen } : {}),
       chat:
         'ask' in copy
@@ -504,7 +813,7 @@ export function buildFlowScript(
                 time: later,
                 text: quoted(copy.siteRule)
                   ? copy.siteRule
-                  : 'Thank you. The team will review this.',
+                  : 'Thank you. Your request is ready for review.',
               },
             ]
           : [],
@@ -545,14 +854,20 @@ export function buildFlowScript(
   };
 }
 
-export async function writeFlow(
-  options: VideoAI,
-  lead: Lead,
-  actorName: string,
-  input: ReturnType<typeof flowContext>,
-): Promise<FlowScript> {
+export function flowPrompt(input: ReturnType<typeof flowContext>) {
+  const { company, service, facts, tone, companyFacts, story_type, searchArea, approvedLine } =
+    input;
+  const payload = {
+    company,
+    service,
+    facts,
+    tone,
+    companyFacts,
+    story_type,
+    ...(searchArea ? { searchArea } : {}),
+    ...(approvedLine ? { approvedLine } : {}),
+  };
   const type = input.story_type;
-  const call = videoWriter(options, lead, actorName, false, flowAnswerSchema(type));
   const roles = internalStory(type)
     ? 'First actor is the owner. Second actor is staff.'
     : 'First actor is a customer. Second actor is staff.';
@@ -560,9 +875,21 @@ export async function writeFlow(
   const slots = Object.keys(shape);
   if ('screen' in shape)
     slots.push(...Object.keys(shape.screen.shape).map((key) => 'screen.' + key));
-  const raw = await call([instructions, roles, directions[type]].join('\n'), {
-    ...input,
-    slots,
-  });
+  return {
+    system: [instructions, roles, directions[type]].join('\n'),
+    input: { ...payload, slots },
+    schema: flowAnswerSchema(type),
+  };
+}
+
+export async function writeFlow(
+  options: VideoAI,
+  lead: Lead,
+  actorName: string,
+  input: ReturnType<typeof flowContext>,
+): Promise<FlowScript> {
+  const prompt = flowPrompt(input);
+  const call = videoWriter(options, lead, actorName, false, prompt.schema);
+  const raw = await call(prompt.system, prompt.input);
   return buildFlowScript(raw, input, providerScreen(providerPrivacy(options.db, lead)));
 }

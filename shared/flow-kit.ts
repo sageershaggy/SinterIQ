@@ -24,6 +24,10 @@ export function storyType(service: string): StoryType | undefined {
   );
 }
 export const internalStory = (id: StoryType) => id === 2 || id === 7 || id === 8;
+export function openingBand(type: StoryType, demo: FlowDemo) {
+  if (internalStory(type)) return 'Owner review';
+  return demo.day ? [demo.day, demo.plainFact].filter(Boolean).join(' · ') : 'Enquiry';
+}
 export function flowBand(id: StoryType, channel = 'Message') {
   return {
     1: channel + ' intake demo',
@@ -59,7 +63,7 @@ export type FlowScreen =
   | { headline: string; services: string[]; enquiry: string; preference: string }
   | { task: string; steps: { label: string; choice: string }[] }
   | { offer: string; area: string; enquiry: string }
-  | { offer: string; headline: string; message: string }
+  | { offer: string; headline: string; reference?: string; message: string }
   | { tasks: string[] }
   | {
       updates: {
@@ -101,6 +105,13 @@ export interface FlowDemo {
   }[];
 }
 export interface FlowScript {
+  // Earlier kits predate source review. Never include these in FlowAssembly.
+  review?: {
+    draftOnly: boolean;
+    basis: string;
+    illustrative: string;
+    evidence: { key: string; quote: string; source_id: number; url: string; uses: string[] }[];
+  };
   service: string;
   story_type: StoryType;
   company: string;

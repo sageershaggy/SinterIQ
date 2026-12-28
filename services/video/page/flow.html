@@ -115,25 +115,36 @@
   #end .web{font-size:44px;font-weight:600;color:rgba(255,255,255,.8);margin-top:10px}
   #end .foot{font-size:38px;line-height:1.35;color:rgba(255,255,255,.72);max-width:900px}
 
-  #ovl .dram{background:rgba(0,0,0,.76);padding:6px 18px 8px;border-radius:12px;width:328px}
+  #ovl{gap:14px}
+  #ovl .chip{line-height:61px;letter-spacing:.006em}
+  #ovl .dram{background:rgba(0,0,0,.765);padding:0 18px 4px;line-height:64px;border-radius:12px;width:328px}
   #l3{background:rgba(0,0,0,.78);border-radius:0 14px 14px 0;width:508px;height:151px;padding:9px 0 0 22px}
   #l3 .n{font-weight:700}
   #closeLogo{position:absolute;top:430px;left:280px;width:520px}
   #cta div{width:760px;height:196px;padding-inline:20px;white-space:nowrap}
   #end .plate{color:var(--ink);font-weight:800;font-size:60px;line-height:1.1;max-width:960px}
   #end .plate img{max-height:210px;object-fit:contain}
-  #end .foot{max-width:1020px;white-space:nowrap}
+  #end .foot{color:#BCBCBD}
+  #end.hide ~ #cta div{box-shadow:none}
+  #sum .row:has(+.next){border-bottom:0}
   #band .t,#ovl .chip{white-space:nowrap}
   #hdr .nm b{overflow-wrap:anywhere}
   #sum{transform-origin:top center}
   .row>div:last-child,.att>div:last-child{min-width:0}
   .row,.next,.att,.bub,#cap,.plate{overflow-wrap:anywhere}
-  .bub.in{width:830px}
+  .bub.in{width:830px;border-top-left-radius:26px}
+  .bub.in:not(.typing):before{content:'';position:absolute;left:0;top:6px;width:34px;height:30px;background:white}
+  .bub.in:not(.typing){padding-right:44px}
+  .bub.in .meta{position:absolute;right:34px;bottom:24px}
+  .bub.in:not(.typing):after{content:'';display:inline-block;width:132px;height:1px}
+  .bub.in:has(.reply):after{display:none}
+  .bub.in .reply{max-width:640px}
   .bub .reply{display:block;text-wrap:balance;max-width:650px}
   .bub .reply+.meta{position:absolute;right:30px;bottom:25px}
   .bub.in.typing{width:auto}
   #sum .ic .imgic{transform:scale(.95)}
-  #cap .box{background:rgba(0,0,0,.86)}
+  #cap .box{background:rgba(0,0,0,.863);padding-block:15px 23px;line-height:70px;font-weight:680}
+  #cap .who{line-height:48px}
 </style>
 </head>
 <body>
@@ -171,7 +182,7 @@
     <div class="c" style="top:600px"><img class="ilogo" alt="Innovista Digital Solutions">
       <div class="who">Humaira Khan · Sales Manager</div><div class="co">Innovista Digital Solutions</div></div>
     <div class="c" style="top:1350px"><div class="mail">humaira@innovistadigi.com</div><div class="web">innovistadigi.com</div></div>
-    <div class="c" style="top:1620px"><div class="foot" id="foot">Dramatisation · AI-generated actors and voice · Illustrative chat</div></div>
+    <div class="c" style="top:1617px"><div class="foot" >Dramatisation · AI-generated actors and voice<br>· Illustrative <span id="medium">chat</span></div></div>
   </div>
 
   <div id="cta" class="hide"><div>Reply to Humaira’s email<br>for a 10-minute call</div></div>
@@ -211,15 +222,17 @@ function photo(el) {
   add(el, 'imgic').innerHTML = IMG;
 }
 const ITEMS = [], byK = {};
-const GAP = 18, PAD_TOP = 24, PAD_BOT = 30;
-let VIEW_H, demo, timing, concept, firstSpeaker;
+const GAP = 18, PAD_TOP = 24, PAD_BOT = 32;
+let VIEW_H, demo, timing, concept, firstSpeaker, openingBand;
 
 function buildChat(company) {
   const {day, chat} = demo;
   $('#hdr b').textContent = company;
   if (!demo.rows.some(r => r.icon === 'car')) {
-    $('.av').textContent = company[0].toUpperCase();
-    $('.av').style.cssText = 'color:var(--yellow);font-size:54px;font-weight:800';
+    $('.av path').setAttribute('d','M3 4h18v13H10l-6 4v-4H3z');
+    $('.av path').setAttribute('fill','none');
+    $('.av path').setAttribute('stroke','#F6D10C');
+    $('.av path').setAttribute('stroke-width','2');
   }
   function item(k, side, props) {
     const el = add($('#items'), 'item ' + side);
@@ -252,8 +265,10 @@ function buildChat(company) {
     if (i === 3) add(bubble, 'reply', text);
     else bubble.append(parts[0]);
     if (i === 1 && parts[1]) bubble.append(document.createElement('br'),parts[1]);
-    const meta = add(bubble, 'meta', time, 'span');
-    if (side === 'out') meta.insertAdjacentHTML('beforeend', GREY2);
+    const [hour,minute] = time.split(':');
+    const clock = Number(hour) >= 13 ? (Number(hour)-12)+':'+minute+' PM' : time;
+    const meta = add(bubble, 'meta', clock, 'span');
+    if (side === 'out' && ['WhatsApp','Message'].includes(demo.channel)) meta.insertAdjacentHTML('beforeend', GREY2);
   });
 }
 function layoutChat(t) {
@@ -263,19 +278,26 @@ function layoutChat(t) {
     let hf, op;
     if (it.always) { hf = 1; op = 1; }
     else if (it.typing) {
-      const up = eOut(seg(t, it.a, it.a + 0.3));
+      const up = eOut(seg(t, it.a, it.a + 0.36));
       hf = t < it.d ? up : 0;                                   // after d the reply takes over this slot
-      op = up * (1 - seg(t, it.d - 0.18, it.d - 0.02));         // dots are fully gone before the reply shows
+      op = eOut(seg(t,it.a,it.a+.16)) * (1 - seg(t, it.d - .173, it.d - .033));         // dots are fully gone before the reply shows
     } else {
       hf = t < it.a ? 0 : 1;                                    // replies land in a slot the dots already reserved
-      op = eOut(seg(t, it.a + 0.02, it.a + 0.3));
+      op = it.side === 'in' ? hf : eOut(seg(t, it.a, it.a + .26));
     }
     pos.push([y, hf, op]);
     const slotH = it.reserve ? byK[it.reserve].h : it.h;        // dots hold the reply's full height, so the chat scrolls first
     y += (slotH + GAP) * hf;
   }
   const H = y - GAP + PAD_BOT;
-  const scroll = Math.max(0, H - VIEW_H);
+  let scroll = Math.max(0, H - VIEW_H);
+  // Land between lines when the last reply pushes the first message under the header.
+  if (scroll && t >= timing.a2 - .64) {
+    const first = pos[ITEMS.indexOf(byK.m1)][0] + 20;
+    const lineHeight = parseFloat(getComputedStyle(byK.m1.el.firstChild).lineHeight);
+    if (scroll > first && scroll < first + byK.m1.h)
+      scroll = first + Math.round((scroll-first)/lineHeight)*lineHeight;
+  }
   ITEMS.forEach((it, i) => {
     const [py, hf, op] = pos[i];
     const el = it.el;
@@ -287,7 +309,6 @@ function layoutChat(t) {
       el.querySelectorAll('i').forEach((dot, j) => {
         const ph = Math.sin((t * 2 * Math.PI * 1.7) - j * 0.9);
         dot.style.transform = `translateY(${-Math.max(0, ph) * 10}px)`;
-        dot.style.opacity = 0.45 + 0.55 * Math.max(0, ph);
       });
     }
   });
@@ -321,15 +342,11 @@ function fit(el, width, height = Infinity) {
 }
 
 window.setup = async data => {
-  ({demo, timing} = data);
+  ({demo, timing, openingBand} = data);
   const {company, logo, logoLight, innovista, next} = data;
   firstSpeaker = data.firstSpeaker || 'Customer';
   $('#band .chip').textContent = (data.band || demo.channel+' intake demo').toUpperCase();
-  if (data.type === 7) {
-    $('#sum .hd b').textContent = 'OWNER’S MORNING SUMMARY';
-    $('#sum .hd b').style.cssText = 'font-size:38px;letter-spacing:.02em';
-  }
-  if (demo.screen) $('#foot').textContent = 'Dramatisation · AI-generated actors and voice · Illustrative demo';
+  if (demo.screen || ['Email','Web form'].includes(demo.channel)) $('#medium').textContent = 'demo';
   $('#bandT').textContent = demo.siteLine || '';
   if (!demo.screen) buildChat(company);
   else {
@@ -354,7 +371,6 @@ window.setup = async data => {
   if (demo.screen) concept = buildScreen(data);
   else fit($('#hdr b'), $('#hdr .nm').clientWidth, 80);
   fit(plate, 960, 290);
-  fit($('#foot'), 1020);
   fit($('#cta div'), 760);
   for (const it of ITEMS) it.h = it.el.offsetHeight;
   VIEW_H = $('#chat').clientHeight;
@@ -378,25 +394,23 @@ window.render = (id, frame, caption) => {
   show($('#l3'), id === 's5' && !end);
   show($('#closeLogo'), id === 's5' && !end);
   show($('#cta'), id === 's5' && frame >= timing.cta);
-  $('#stage').style.backgroundColor = '#191d21';
+  $('#stage').style.backgroundColor = '#1b1f23';
   if (live) {
     const chip = $('#ovlChip');
-    const labels = id === 's4' ? [demo.nextDay, demo.nextTime]
-      : demo.day ? [demo.day, demo.plainFact] : [firstSpeaker === 'Owner' ? 'Next morning' : 'Enquiry'];
+    const labels = id === 's4' ? [demo.nextDay, demo.nextTime] : [openingBand];
     chip.textContent = labels.filter(Boolean).join(' · ').toUpperCase();
     chip.style.fontSize = '';
     fit(chip, 936);
   }
   if (id === 's3') {
     const t = frame / 30;
-    $('#bandT').style.opacity = 1 - seg(t, timing.a1-.23, timing.a1-.05);
+    $('#bandT').style.opacity = 1 - seg(t, timing.a1-.163, timing.a1-.033);
     if (!summary) concept ? concept.render(frame) : layoutChat(t);
     else {
       const elapsed = (frame-timing.sum)/30;
       document.querySelectorAll('#sum .row,#sum .next').forEach((row,i) => {
         const v = i === 0 ? 1 : eOut(seg(elapsed, i*.5, i*.5+.3));
         row.style.opacity = v;
-        row.style.transform = 'translateY('+((1-v)*18)+'px)';
       });
     }
   }

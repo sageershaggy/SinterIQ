@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { flowBand, internalStory, lanes, isFlow } from '../../shared/flow-kit.ts';
+import { flowBand, internalStory, openingBand, lanes, isFlow } from '../../shared/flow-kit.ts';
 
 const require = createRequire(import.meta.url);
 const asset = (name) => readFile(path.join(import.meta.dirname, name));
@@ -79,6 +79,7 @@ export async function artwork(job, input, timeline, chatFrames, endFrames, signa
       type,
       band: flowBand(type, demo.channel),
       lanes,
+      openingBand: openingBand(type, demo),
       firstSpeaker: internalStory(type) ? 'Owner' : 'Customer',
       company,
       logo,

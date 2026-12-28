@@ -35,6 +35,9 @@ test('the Flow end card carries the fixed Innovista sender email and site below 
   const card = html.slice(html.indexOf('<div id="end"'), html.indexOf('<div id="cta"'));
   assert.match(card, /<div class="mail">humaira@innovistadigi\.com<\/div>/);
   assert.match(card, /<div class="web">innovistadigi\.com<\/div>/);
+  assert.match(card, /AI-generated actors and voice<br>· Illustrative/);
+  assert.match(html, /\['WhatsApp','Message'\]\.includes\(demo.channel\).*GREY2/);
+  assert.doesNotMatch(html, /Next morning/);
 });
 
 test('refuses a job that is not safe before it starts any work', async (t) => {
@@ -221,8 +224,11 @@ test('Flow accepts four 50 MB takes and distinguishes invalid edits from worker 
     { demo: { ...demo, rows: [] } },
     { story_type: 9 },
     { story_type: 2, demo: { ...demo, chat: [], screen: { items: [] } } },
-    { story_type: 3, demo: { ...demo, chat: [], screen: { tasks: ['a','b','c','d'] } } },
-    { story_type: 5, demo: { ...demo, chat: [], screen: { offer: 'a'.repeat(39), area: '', enquiry: 'x' } } },
+    { story_type: 3, demo: { ...demo, chat: [], screen: { tasks: ['a', 'b', 'c', 'd'] } } },
+    {
+      story_type: 5,
+      demo: { ...demo, chat: [], screen: { offer: 'a'.repeat(39), area: '', enquiry: 'x' } },
+    },
   ]) {
     assert.equal((await send(JSON.stringify({ ...graphic, takes, ...patch }))).status, 409);
   }
