@@ -8,7 +8,8 @@ export const wholeNumber = new RegExp('^' + run.source + '$', 'u');
 const digitsOnly = (value: string) => value.replace(/\D/g, '');
 
 const register = /\b(?:(?:trade +)?licence|reg\.|cr|trn|vat)(?: +no\.?)?[ :#-]*$/i;
-const amount = /^\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?$/;
+const price = /^\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?/;
+const amount = new RegExp(price.source + '$');
 const currencies = Intl.supportedValuesOf('currency').join('|');
 const currencyBefore = new RegExp('(?:\\p{Sc}|\\b(?:' + currencies + ')) *$', 'u');
 const currencyAfter = new RegExp('^ *(?:\\p{Sc}|(?:' + currencies + ')\\b|%)', 'u');
@@ -36,9 +37,16 @@ const hoursEnd = new RegExp(
 
 function counted(number: string, after: string, directory: boolean) {
   if (!/^[1-9]\d{0,3}$/.test(number)) return false;
+  if (/^ (?:business|working) (?:hours?|days?)\b/i.test(after)) return true;
+  if (
+    number === '1' &&
+    /^ (?:room|day|minute|second|seat|guest|person|year|week|month|visit)\b/i.test(after)
+  )
+    return true;
   const word = /^ (\p{L}+)/u.exec(after)?.[1];
   if (!word || nonCountWord.test(word)) return false;
   // In a flattened directory the next label can itself be plural.
+  if (directory && /^ [\p{L}\p{M}]+ *[:|] *(?:\d|\[phone\])/u.test(after)) return false;
   if (directory && department.test(word) && /^ \p{L}+ \d/u.test(after)) return false;
   return /^(?:hrs?|hours?)$/i.test(word) || countWord.test(word);
 }
@@ -70,7 +78,8 @@ function protectedShortNumber(number: string, before: string, after: string, dat
 const prefix = /(?:8000?|600|9200|1300|1800)/.source;
 const join = /(?: ?\p{Pd})? ?/u.source;
 const group = /(?:\(\d+\)|\d+)/.source;
-const brandWord = String.raw`(?!(?<= )(?:AM|PM|HRS?|HOURS?|AND|OR|FOR|ONLY|TO|ON|AT|FROM|IN|IS|WITH|VIA|BY|THEN|IF|WHEN|WHILE|${currencies})\b)([A-Z]{2,})`;
+const notUnit = String.raw`(?!(?<= )(?:AM|PM|HRS?|HOURS?|AND|OR|FOR|ONLY|TO|ON|AT|FROM|IN|IS|WITH|VIA|BY|THEN|IF|WHEN|WHILE|${currencies})\b)`;
+const brandWord = notUnit + '([A-Z]{2,})';
 const notClock = /(?!\(?\d{1,2}(?::| ?[ap]\.?m\b| o['’]clock\b))/.source;
 const pairedDigits = /\d{2,4}[\s.\p{Pd}]+\d{2,4}/u.source;
 // Australian listings often repeat the whole number after the name.
@@ -182,7 +191,7 @@ function validDate(value: string, before: string) {
 
 // Keep decimals and directory labels inside a clause.
 const boundary =
-  /[;!?。！？\n]|(?<!\b(?:tel|mob|no|reg|ext|dr|mr|mrs|ms|prof|[ap](?=\.m\b)|[ap]\.m(?=\.\s+(?:and|or|to)\b)))\.(?=\s*(?:[\p{L}\p{Sc}]|$))/giu;
+  /[;!?。！？\n]|(?<!\b(?:ph|tel|mob|no|reg|extn?|dr|mr|mrs|ms|prof|[ap](?=\.m\b)|[ap]\.m(?=\.\s+(?:and|or|to)\b)))\.(?=\s*(?:[\p{L}\p{Sc}]|$))/giu;
 const timeWords =
   /\b(?:only|until|before|after|between|accepted|windows?|requests?|submissions?|deadlines?|days|noon|midnight|weekdays?|weekends?|mon(?:days?)?|tue(?:s|sdays?)?|wed(?:nesdays?)?|thu(?:rs?|rsdays?)?|fri(?:days?)?|sat(?:urdays?)?|sun(?:days?)?)\b/i;
 
@@ -243,6 +252,124 @@ function durationRange(part: RegExpExecArray, text: string) {
   );
 }
 
+// A linked or saved number may already be a mask when we see its neighbours.
+// Read the whole clause before deciding which residual tokens can be shown.
+const phoneCue =
+  /(?<!\p{L})(?:ph|t[eé]l(?:[eé]ph?one|efon)?|phones?|mob(?:ile)?|cell(?:phone)?|call(?:ing)?|fax|whats ?app|hotline|helpline|landline|dial(?:ling|ing)?|ring|appel\p{L}*|compos\p{L}*|poste|هاتف|جوال|واتساب|कॉल)(?!\p{L})/iu;
+const shortLabel = /(?:[\p{L}\p{M}]|\[redacted\])(?: *[:|] *| +)$/u;
+const extensionPrefix = /\b(?:x|extn?)\.? *[:#=]? *$/i;
+const ordinal = /\b(?:step|series) *[:#]? *$/i;
+const quantityUnit = /^ (?:rooms?|days?|weeks?|years?|hours?|hrs?|minutes?|seconds?)\b/i;
+const vanityEnd = new RegExp(
+  String.raw`^(?:\p{L}{3,}[\p{L}\d]*|[ \p{Pd}]${notUnit}\p{Lu}{3,}(?!\p{L}))`,
+  'u',
+);
+const wrappedPhone = /(?:\( *\[phone\] *\)|\[ *\[phone\] *\]|\[phone\])/.source;
+const adjacentPhones = new RegExp(wrappedPhone + '(?: *,? *' + wrappedPhone + ')+', 'g');
+
+function proseBrand(before: string, after: string) {
+  return (
+    /^ (?:is|was|has|offers|provides|delivers|operates|serves|runs|sells|works)\b/i.test(after) ||
+    /\b(?:with|by|from|at|about|of|for) $/i.test(before)
+  );
+}
+
+// A minute, day or decimal part cannot be a second destination. Skip the
+// entire expression, retaining evidence for a repeated year in this clause.
+function visibleNumber(text: string, index: number, before: string) {
+  token.lastIndex = index;
+  const part = token.exec(text);
+  if (
+    part &&
+    (part[1] ||
+      (part[2] && validDate(part[2], before)) ||
+      (part[3] &&
+        (durationRange(part, text) || (bareHour.test(part[3]) && bareHour.test(part[4])))))
+  ) {
+    return { length: part[0].length, year: part[2]?.match(/\d{4}/)?.[0] };
+  }
+  const rest = text.slice(index);
+  const time = /^(?:(?:[01]?\d|2[0-3])[h∶][0-5]\d|24\/7)\b/i.exec(rest);
+  if (time) return { length: time[0].length };
+  const length = price.exec(rest)![0].length;
+  if (currencyBefore.test(before) || currencyAfter.test(rest.slice(length))) return { length };
+}
+
+function screenClause(text: string, nearby: boolean, hidden: (number: string) => void) {
+  const firstMask = text.indexOf('[phone]');
+  const anotherMask = firstMask !== text.lastIndexOf('[phone]');
+  let datedYear: string | undefined;
+  let result = '';
+  let cursor = 0;
+  let skip = 0;
+  for (const { index, 0: value } of text.matchAll(/\[phone\]|\d+/g)) {
+    if (index < skip) continue;
+    const before = text.slice(Math.max(0, index - 64), index);
+    const end = index + value.length;
+    const after = text.slice(end);
+    const masked = value === '[phone]';
+    // Keep a standalone "Ext." label and model names such as BMW X5.
+    const model = /\b[A-Z]{2,} X$/.test(before) && !phoneCue.test(before);
+    const extension =
+      nearby && !model && (!masked || anotherMask || cursor > 0) && extensionPrefix.exec(before);
+    // In flattened rows an uppercase word can introduce the next entry.
+    const nextLabel =
+      (/: *$/.test(before) && /^ [\p{L}\p{M}]+ *:/u.test(after)) ||
+      (shortLabel.test(before) && /^ [\p{L}\p{M}]+ \d/u.test(after));
+    const vanity = !nextLabel && vanityEnd.exec(after);
+    if (!masked && !extension) {
+      const visible = visibleNumber(text, index, before);
+      if (visible) {
+        datedYear = visible.year ?? datedYear;
+        skip = index + visible.length;
+        continue;
+      }
+      const sharedUnit = /^ (?:and|or) (\d{1,4}) /i.exec(after);
+      if (
+        ordinal.test(before) ||
+        register.test(before) ||
+        (sharedUnit && counted(sharedUnit[1], after.slice(sharedUnit[0].length - 1), true)) ||
+        (counted(value, after, true) &&
+          (quantityUnit.test(after) || (!nextLabel && !(nearby && vanity)))) ||
+        (Number(value) <= 31 && monthName.test((/^ ([a-z]+)\b/i.exec(after)?.[1] ?? '') + ' '))
+      )
+        continue;
+      // An ordinal within a street address is not a labelled destination.
+      if (!nearby && /\b(?:st|street|road), .* area $/i.test(before)) continue;
+      if (vanity && firstMask < 0 && proseBrand(before, after.slice(vanity[0].length))) continue;
+      if (!nearby && (value.length > 4 || !shortLabel.test(before))) continue;
+      if (
+        protectedShortNumber(value, before, after, datedYear) &&
+        !(nearby && vanity && /^\p{L}/u.test(after))
+      )
+        continue;
+    }
+    const start = extension ? index - extension[0].length : index;
+    if (start < cursor) continue;
+    if (!masked) hidden(value);
+    result += text.slice(cursor, start) + '[phone]';
+    cursor = skip = end + (nearby && vanity ? vanity[0].length : 0);
+  }
+  return result + text.slice(cursor);
+}
+
+export function maskPhoneNeighbours(text: string, hidden: (number: string) => void) {
+  let result = '';
+  let cursor = 0;
+  for (const clause of clauses(text)) {
+    const nearby =
+      clause.text.includes('[phone]') || phoneCue.test(clause.text) || contactClause(clause.text);
+    let screened = screenClause(clause.text, nearby, hidden);
+    // A new short directory mask supplies context on both sides too.
+    if (!nearby && screened !== clause.text) screened = screenClause(screened, true, hidden);
+    result +=
+      text.slice(cursor, clause.start) +
+      screened.replace(adjacentPhones, '[phone]').replace(/\[phone\] +\)/g, '[phone])');
+    cursor = clause.start + clause.text.length;
+  }
+  return result;
+}
+
 // Check whole digit groups, irrespective of the separator or surrounding words.
 // A visible clock is already available to the reviewers. Remove it only from
 // this check, never from the field itself or from a redacted span.
@@ -281,8 +408,7 @@ const hourValue = /(?:(?:[01]?\d|2[0-3])(?:[0-5]\d)?|24(?:00)?)/.source;
 const twoTimes = new RegExp('^' + hourValue + hourValue + '$');
 // In a longer run, try every pair of endpoints at digit-group boundaries.
 // A bare 050 phone prefix isn't a clock, but 0.50 and 0050 are.
-const endpoint =
-  /(?:(?:[1-9]|[01]\d|2[0-3])(?:\D*[0-5]\d)?|0(?:\D+[0-5]\d)?|24(?:\D*00)?)/.source;
+const endpoint = /(?:(?:[1-9]|[01]\d|2[0-3])(?:\D*[0-5]\d)?|0(?:\D+[0-5]\d)?|24(?:\D*00)?)/.source;
 const embeddedRange = new RegExp(String.raw`(?<!\d)${endpoint}\D+${endpoint}(?!\d)`);
 const compactClock = /(?<!\d)(?:[01]\d|2[0-3])[0-5]\d(?!\d)/;
 // A thousands group or the area code inside a complete international
@@ -443,10 +569,7 @@ function separateBrands(
       /^(?:1300|1800|800|13)(?!\d)/.test(label) &&
       label.endsWith(word) &&
       !known.has(digitsOnly(label)) &&
-      (/^ (?:is|was|has|offers|provides|delivers|operates|serves|runs|sells|works)\b/i.test(
-        text.slice(end, end + 16),
-      ) ||
-        /\b(?:with|by|from|at|about|of|for) $/i.test(text.slice(Math.max(0, start - 8), start)))
+      proseBrand(text.slice(Math.max(0, start - 8), start), text.slice(end, end + 16))
     )
       return 'X'.repeat(label.length);
     if (shortWord) {
@@ -523,7 +646,12 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         const boundaryAt = clause.start + clause.text.length;
         const nextPrice = boundaryAt < stop && /^ *\p{Sc}/u.test(text.slice(boundaryAt + 1));
         const destination = destinationCue.test(text.slice(Math.max(0, at - 120), at));
-        let end = phoneEnd(text, at, nextPrice ? boundaryAt : stop, dial || destination || directory);
+        let end = phoneEnd(
+          text,
+          at,
+          nextPrice ? boundaryAt : stop,
+          dial || destination || directory,
+        );
         // A flattened description cell can start with availability, e.g.
         // "Reception 0 24 hours". Leave the duration for the next pass.
         if (directory) {

@@ -3,6 +3,7 @@ import { internalStory, type FlowScript } from '../shared/flow-kit';
 import {
   couldHideTime,
   maskedTimeClause,
+  maskPhoneNeighbours,
   trailingHour,
   wholeAddress,
   wholeNumber,
@@ -72,7 +73,11 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
       (match) => redact(match, match, true),
     );
   if (onHiddenLimit && masked !== screened && maskedTimeClause(masked)) onHiddenLimit('time');
-  return masked
+  const final = maskPhoneNeighbours(masked, (number) => {
+    if (onHiddenLimit && couldHideTime(number)) onHiddenLimit('time');
+  });
+  if (onHiddenLimit && final !== masked && maskedTimeClause(final)) onHiddenLimit('time');
+  return final
     .replaceAll('\n', ' ')
     .replace(/(\[phone\])(\p{Pd})(?=\d{1,2}(?::\d{2}| ?[ap]\.?m\b))/giu, '$1 $2 ')
     .replaceAll('[masked-number]', '[redacted]');

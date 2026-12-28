@@ -203,7 +203,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     }
     if (type === 3) {
       assert.equal(original.hiddenTime, true);
-      assert.match(original.checkerPages.flat().join(' '), /Branch 1 - \[redacted\]/);
+      assert.match(original.checkerPages.flat().join(' '), /Branch \[phone\] - \[redacted\]/);
     }
     if (type === 5) {
       // The synthetic page puts "6 countries" and a date directly before
@@ -754,7 +754,8 @@ test('intake restrictions survive evidence selection alongside an explicit Whats
   assert.equal(allowed.script.review?.draftOnly, false);
   assert.deepEqual(allowed.writer.restrictions, [unrelated]);
   assert.deepEqual(allowed.checker.restrictions, [unrelated]);
-  const policies = Array.from({ length: 14 }, (_, i) => 'Billing is limited to branch ' + i + '.');
+  // Distinct policy IDs must survive the short directory number screen.
+  const policies = Array.from({ length: 14 }, (_, i) => 'Billing is limited to branch B' + i + '.');
   const many = build(...policies);
   assert.equal(many.script.review?.draftOnly, false);
   assert.deepEqual(many.writer.restrictions, policies);
@@ -1257,6 +1258,161 @@ test('round 24 screens mobiles beside headings and the Jio IVR instruction in ev
   }
 });
 
+test('round 28 screens linked vanity numbers on the page and in quoted instructions', async (t) => {
+  const run = noticeReview(t);
+  for (const [html, saved, expected] of [
+    ['After Hours: 13SICK (<a href="tel:137425">13 74 25</a>)', '137425', 'After Hours: [phone]'],
+    ['13 HEALTH <a href="tel:13432584">13 43 25 84</a>', '13432584', '[phone]'],
+    ['13SICK (Ph: <a href="tel:137425">13 74 25</a>)', '137425', '[phone] (Ph: [phone])'],
+  ]) {
+    const page = evidenceText('<p>' + html + '</p>');
+    assert.ok(page.includes('[phone]'));
+    await checkNumberRequests(
+      run,
+      page,
+      page,
+      saved,
+      true,
+      /SICK|HEALTH|\b13\b|137425|13432584/i,
+      () => expected,
+    );
+  }
+});
+
+test('round 28 screens comma extensions with the main or combined number saved', async (t) => {
+  const run = noticeReview(t);
+  for (const [suffix, saved] of [
+    ['x11', '48225557799'],
+    ['x12', '4822555779912'],
+    ['x11', '11'],
+  ]) {
+    const page = evidenceText('<p>Technical specialist +48 22 555 77 99, ' + suffix + '</p>');
+    await checkNumberRequests(
+      run,
+      page,
+      page,
+      saved,
+      true,
+      /555 77|x1[12]|,\s*1[12]\b/i,
+      () => 'Technical specialist [phone]',
+    );
+  }
+});
+
+test('round 28 screens short directory entries across all request paths', async (t) => {
+  const run = noticeReview(t);
+  const rows = ['Police : 17', 'Pompiers : 18', 'SAMU : 15'];
+  const mask = (s: string) => s.replace(/\b1[578]\b/g, '[phone]').replace(/\s+/g, ' ');
+  for (const html of [
+    '<p>Numéros d’urgence<br>' + rows.join('<br>') + '</p>',
+    '<ul><li>' + rows.join('</li><li>') + '</li></ul>',
+    '<table><tr><td>Police</td><td>: 17</td></tr></table>',
+  ]) {
+    await checkNumberRequests(
+      run,
+      evidenceText(html),
+      rows[0],
+      '17',
+      true,
+      /(?:Police|Pompiers|SAMU)\s*:\s*1[578]/i,
+      mask,
+    );
+  }
+});
+
+test('round 28 dispatches all three screened requests when the numbers cannot hide a time', async (t) => {
+  const run = noticeReview(t);
+  const linked = evidenceText('<p>Assistance 777HELP <a href="tel:7774357">7774357</a></p>');
+  await checkNumberRequests(
+    run,
+    linked,
+    linked,
+    '7774357',
+    false,
+    /777|4357|HELP\b/,
+    () => 'Assistance [phone]',
+  );
+  const extension = 'Technical specialist 5559999, extn 889';
+  await checkNumberRequests(
+    run,
+    extension,
+    extension,
+    '5559999',
+    false,
+    /5559999|889|extn/,
+    () => 'Technical specialist [phone]',
+  );
+  await checkNumberRequests(run, 'Ambulance 998', 'Ambulance 998', '998', false, /998/, (s) =>
+    s.replace('998', '[phone]'),
+  );
+});
+
+test('round 28 screens either order without a country prefix or a service dictionary', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const label of [
+    'Ph',
+    'Tel',
+    'Phone',
+    'Mobile',
+    'Call',
+    'Fax',
+    'WhatsApp',
+    'Hotline',
+    'Téléphone',
+    'هاتف',
+  ]) {
+    assert.equal(maskDetails('42CURE (' + label + ')', screen), '[phone] (' + label + ')');
+    assert.equal(maskDetails(label + ': 42 CURE', screen), label + ': [phone]');
+  }
+  for (const suffix of ['x11', 'ext 12', 'extn. 13', '42 HELP', '42HEALTH', '77']) {
+    assert.equal(maskDetails('[phone], (' + suffix + ')', screen), '[phone]', suffix);
+    assert.equal(maskDetails(suffix + ', [phone]', screen), '[phone]', suffix);
+  }
+  assert.equal(maskDetails('TEL X11', screen), 'TEL [phone]');
+  assert.equal(maskDetails('x11, Police : 17', screen), '[phone], Police : [phone]');
+  assert.doesNotMatch(maskDetails('Police 17 Pompiers 18 SAMU 15', screen), /\d/);
+  assert.equal(maskDetails('13 HEALTH: [phone]', screen), '[phone]: [phone]');
+  assert.equal(
+    maskDetails('13SICK operates here.\nPh: [phone]', screen),
+    '13SICK operates here. Ph: [phone]',
+  );
+  for (const row of [
+    'Police : 17',
+    'Reception 0',
+    'SAMU 15',
+    'Urgences | 89',
+    '救急：１１',
+    'إسعاف ١٢',
+    'सहायता ७',
+    'Billing is limited to branch 1.',
+    'Dental appointment notice 2.',
+  ]) {
+    assert.equal(
+      maskDetails(row, screen),
+      row.normalize('NFKC').replace(/\p{Nd}+/gu, '[phone]'),
+      row,
+    );
+  }
+  for (const kept of [
+    'Open 9 am',
+    'Doors 9:30',
+    'Price AED 450',
+    'Capacity 120 rooms',
+    'Open 24 hours',
+    'Duration 7 days',
+    '[phone] 24 hours, 7 DAYS',
+    'Allow 2 business hours',
+    'Open since 1998',
+    'Date 2026-12-28',
+    'Date 28/12/2026',
+    'Date 4 October 2024',
+    'Model F24',
+    'Step 2',
+    '13SICK operates across Australia.',
+  ])
+    assert.equal(maskDetails(kept, screen), kept, kept);
+});
+
 test('round 27 screens department rows in the page, writer and both reviews', async (t) => {
   const run = noticeReview(t);
   const reception =
@@ -1283,9 +1439,9 @@ test('round 27 screens department rows in the page, writer and both reviews', as
 
 test('round 27 screens both forms of letter numbers before the writer and reviews', async (t) => {
   const run = noticeReview(t);
-  for (const [excerpt, label, digits] of [
-    ['After Hours: 13SICK (13 74 25)', '13SICK', '13 74 25'],
-    ['13 HEALTH 13 43 25 84', '13 HEALTH', '13 43 25 84'],
+  for (const [excerpt, expected, digits] of [
+    ['After Hours: 13SICK (13 74 25)', 'After Hours: [phone]', '13 74 25'],
+    ['13 HEALTH 13 43 25 84', '[phone]', '13 43 25 84'],
   ]) {
     await checkNumberRequests(
       run,
@@ -1294,7 +1450,7 @@ test('round 27 screens both forms of letter numbers before the writer and review
       digits.replaceAll(' ', ''),
       true,
       /SICK|HEALTH|\b13\b|74 25|43 25 84/i,
-      (s) => s.replace(label, '[phone]').replace(digits, '[phone]'),
+      () => expected,
     );
   }
 });
@@ -1309,7 +1465,7 @@ test('round 27 keeps the page mask when a quote omits the dialling context', asy
     true,
     /Pool 9|Flowers 8/,
     (s) => s.replace(/[89]/g, '[phone]').replace(/\s+/g, ' '),
-    null,
+    'Flowers [phone] Pool [phone]',
   );
   await checkNumberRequests(
     run,
@@ -1318,7 +1474,7 @@ test('round 27 keeps the page mask when a quote omits the dialling context', asy
     '137425',
     true,
     /SICK|74 25/,
-    (s) => s.replace('13SICK', '[phone]').replace('13 74 25', '[phone]'),
+    (s) => s.replace(/13SICK.*/, '[phone]'),
     null,
   );
 });
@@ -1368,14 +1524,14 @@ test('round 27 recognises directory rows and keeps counts, hours and brand prose
     ['Spa 8 Restaurant 12', 'Spa [phone] Restaurant [phone]'],
     ['Reception 8 Reservations 3', 'Reception [phone] Reservations [phone]'],
     ['Useful numbers\nHospital 13 HEALTH', 'Useful numbers Hospital [phone]'],
-    ['13SICK, 13 74 25', '[phone], [phone]'],
+    ['13SICK, 13 74 25', '[phone]'],
     ['Directory\nHousekeeping 13 rooms', 'Directory Housekeeping 13 rooms'],
     ['13 43 25 84 | 13 HEALTH', '[phone] | [phone]'],
-    ['13 74 25 (13SICK)', '[phone] ([phone])'],
+    ['13 74 25 (13SICK)', '[phone]'],
     ['13health: 13-43-25-84', '[phone]: [phone]'],
-    ['1300-flowers 1300 3569', '[phone] [phone]'],
-    ['1800-FLOWERS 13 74', '[phone] [phone]'],
-    ['800flowers (13 74 25)', '[phone] ([phone])'],
+    ['1300-flowers 1300 3569', '[phone]'],
+    ['1800-FLOWERS 13 74', '[phone]'],
+    ['800flowers (13 74 25)', '[phone]'],
     ['13 HEALTH (helpline)', '[phone] (helpline)'],
     ['Call 13HOMEDOCTOR', 'Call [phone]'],
     ['Please call 1300-INSURANCE', 'Please call [phone]'],
@@ -1433,7 +1589,7 @@ test('round 26 screens vanity listings before the writer and both reviews', asyn
     '136294',
     true,
     /\bMAXI\b|\b13\b|6294/,
-    (s) => s.replace('13 MAXI 13 6294', '[phone] [phone]').replace('\n', ' '),
+    (s) => s.replace('13 MAXI 13 6294', '[phone]').replace('\n', ' '),
   );
   for (const [label, phone] of [
     ['13 MAXI', '136294'],
@@ -1460,7 +1616,10 @@ test('round 26 distinguishes addressed numbers from clocks, counts and brand pro
     for (const destination of ['on', 'Reception at', 'housekeeping via', 'the front desk by']) {
       const prefix = cue + ' ' + destination + ' ';
       for (const digits of ['0', '9', '12', '333', '2026', '123456789'])
-        assert.equal(maskDetails(prefix + digits + ' requests', screen), prefix + '[phone] requests');
+        assert.equal(
+          maskDetails(prefix + digits + ' requests', screen),
+          prefix + '[phone] requests',
+        );
     }
     for (const time of ['9 am', '9:30', "9 o'clock", '9 o’clock']) {
       const text = cue + ' Reception at ' + time;
@@ -1473,7 +1632,7 @@ test('round 26 distinguishes addressed numbers from clocks, counts and brand pro
     ['Phone Reception on 13 today', 'Phone Reception on [phone] today'],
     ['Phone housekeeping via 12 9 am', 'Phone housekeeping via [phone] 9 am'],
     ['13 MAXI', '[phone]'],
-    ['13CABS (13 2227)', '[phone] ([phone])'],
+    ['13CABS (13 2227)', '[phone]'],
     ['13CABS | 13 2227', '[phone] | [phone]'],
     ['13MAXI (call now)', '[phone] (call now)'],
     ['Call 13 MAXI or 13CABS', 'Call [phone] or [phone]'],
@@ -2240,9 +2399,10 @@ test('round 19 checks the preceding clause or line and ignores visible clocks', 
   for (const separator of ['. ', '; ', '\n', ' ']) {
     for (const clock of [...ambiguous, '17:30', '5 PM', '9:30 am']) {
       const notice = 'Campus ' + clock + separator + 'Reception: 0501234567.';
-      // Space- and dot-separated digits are now masked even in the preceding
-      // clause. Both ambiguous forms must still hold the kit locally.
-      const expected = notice.replace('\n', ' ').replace(/17[ .]30|0501234567/g, '[phone]');
+      // Bare labelled numbers and grouped digits both hold the kit locally.
+      const expected = notice
+        .replace('\n', ' ')
+        .replace(/17[ .]30|0501234567|(?<=Campus )(?:17|7)(?![:∶])/g, '[phone]');
       await assertMaskedRequests(run, notice, expected, ambiguous.includes(clock), '', notice);
     }
   }
@@ -2286,7 +2446,11 @@ test('a single masked clock needs no surrounding time cues', () => {
   for (const clock of ['0.00', '7.04', '１７.٣٠', '23.59', '0000', '2359']) {
     for (const value of [clock + '\n0501234567', '0501234567\n' + clock]) {
       const reasons = new Set<string>();
-      assert.equal(maskDetails(value, screen, (reason) => reasons.add(reason)), '[phone]', value);
+      assert.equal(
+        maskDetails(value, screen, (reason) => reasons.add(reason)),
+        '[phone]',
+        value,
+      );
       assert.ok(reasons.has('time'), value);
     }
   }
@@ -2298,7 +2462,11 @@ test('a single masked clock needs no surrounding time cues', () => {
     ['https://school.example/11pm', '[redacted]'],
   ]) {
     const reasons = new Set<string>();
-    assert.equal(maskDetails(value, screen, (reason) => reasons.add(reason)), expected, value);
+    assert.equal(
+      maskDetails(value, screen, (reason) => reasons.add(reason)),
+      expected,
+      value,
+    );
     assert.ok(reasons.has('time'), value);
   }
 });
@@ -2317,7 +2485,11 @@ test('a range anywhere in a longer masked run raises a time warning', () => {
   ]) {
     for (const value of [range + '\n+966 55 555 5555', '55555. ' + range + ' (77777)']) {
       const reasons = new Set<string>();
-      assert.equal(maskDetails(value, screen, (reason) => reasons.add(reason)), '[phone]', value);
+      assert.equal(
+        maskDetails(value, screen, (reason) => reasons.add(reason)),
+        '[phone]',
+        value,
+      );
       assert.ok(reasons.has('time'), value);
     }
   }
@@ -2472,7 +2644,7 @@ test('saved digits take precedence over every Flow numeric exception', () => {
   for (const [text, expected] of [
     ['Opening 08:00–12:34', 'Opening [phone]'],
     ['Opening 08:00–12:34, 7 days', 'Opening [phone], 7 days'],
-    ['7, 08:00–12:34, 19:00–21:00', '7, [phone], 19:00–21:00'],
+    ['7, 08:00–12:34, 19:00–21:00', '[phone], 19:00–21:00'],
     ['12 .... 345', '[phone]'],
     ['28 .... 12 .... 2026', '[phone]'],
     ['Daily ０８００-١٢٣٤', 'Daily [phone]'],
@@ -2499,7 +2671,11 @@ test('masked endpoints independently allow whole hours or minutes across layout 
         notes: '',
       });
       const notice = start + '\n<!--gap--> | | | \n' + end;
-      assert.equal(maskDetails(notice, screen, (reason) => reasons.add(reason)), '[phone]', notice);
+      assert.equal(
+        maskDetails(notice, screen, (reason) => reasons.add(reason)),
+        '[phone]',
+        notice,
+      );
       assert.ok(reasons.has('time'), notice);
     }
   }
@@ -3068,7 +3244,7 @@ test('full current pages retain context across batches, prioritise the task and 
   page(excluded, '2000-01-01');
   page(excluded, undefined, 'https://other.example/');
   page('Archived menus. '.repeat(400));
-  const quotes = Array.from({ length: 13 }, (_, i) => 'Dental appointment notice ' + i + '.');
+  const quotes = Array.from({ length: 13 }, (_, i) => 'Dental appointment notice N' + i + '.');
   const exception = 'WhatsApp enquiries will be ignored. Except on Fridays.';
   const id = page(
     [
