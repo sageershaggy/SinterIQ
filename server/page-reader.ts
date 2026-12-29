@@ -4,7 +4,14 @@ import { DNA_MAX_HTML_BYTES } from '../shared/dna';
 import { checkedUrl, type fetchWebsite, websitePageFromResponse } from './network';
 import { readablePath } from './crawl';
 
+/** The browser is busy: the company goes back to the queue without using an attempt. */
+export class BrowserBusy extends Error {}
+
 async function readReply(response: Response, limit: number) {
+  if (response.status === 503) {
+    await response.body?.cancel();
+    throw new BrowserBusy('The browser reader is busy.');
+  }
   if (!response.ok || !response.body) {
     await response.body?.cancel();
     throw Error('Browser read refused');
@@ -36,6 +43,36 @@ function savedConfig(): { url?: string; token?: string } {
   }
 }
 
+// The service reads two pages at a time. Wait here for a turn instead of overfilling its queue.
+export const browserSlots = { size: 2, waitMs: 90_000 };
+let busy = 0;
+const turns: Array<() => void> = [];
+async function turn<T>(deadline: number, work: () => Promise<T>): Promise<T> {
+  // Never wait past the crawl's own deadline: a late turn would fail as an ordinary error.
+  const waitMs = Math.min(browserSlots.waitMs, deadline - Date.now());
+  if (busy >= browserSlots.size && waitMs <= 0) throw new BrowserBusy('The browser reader is busy.');
+  if (busy >= browserSlots.size)
+    await new Promise<void>((resolve, reject) => {
+      const go = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        turns.splice(turns.indexOf(go), 1);
+        reject(new BrowserBusy('The browser reader is busy.'));
+      }, waitMs);
+      turns.push(go);
+    });
+  busy++;
+  try {
+    if (Date.now() >= deadline) throw new BrowserBusy('The browser reader is busy.');
+    return await work();
+  } finally {
+    busy--;
+    turns.shift()?.();
+  }
+}
+
 // Only this fixed, operator-configured service receives the token. The website is data.
 export function pageReader(
   policies: ReadonlyMap<string, string>,
@@ -53,7 +90,7 @@ export function pageReader(
   )
     return;
   return (certificateOrigin) =>
-    async (raw, options = {}) => {
+    (raw, options = {}) => turn(options.deadline ?? Infinity, async () => {
       const start = performance.now();
       const maxBytes = Math.min(options.maxBytes ?? DNA_MAX_HTML_BYTES, DNA_MAX_HTML_BYTES);
       const deadline = Math.min(options.deadline ?? Infinity, Date.now() + 30_000);
@@ -122,5 +159,5 @@ export function pageReader(
         return contentType === 'text/plain' ? page : { ...page, title: page.title || result.title };
       }
       throw Error('Browser redirect limit reached');
-    };
+    });
 }

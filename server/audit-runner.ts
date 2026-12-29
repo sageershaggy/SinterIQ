@@ -30,6 +30,9 @@ import {
   freeReaders,
   refreshReaders,
 } from './audit-workers';
+import { BrowserBusy } from './page-reader';
+/** How long a company waits when the browser reader is busy. */
+export const browserRetryMs = 10 * 60_000;
 import { adminOnly } from './auth';
 import { AiUnavailable } from './ai-dispatch';
 import { companyCheckedSql } from './company-check';
@@ -410,6 +413,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
     let wait = false;
     let retryLater = false;
     let readerTimeout = false;
+    let browserBusy = false;
     let terminal = row.attempts >= 3;
     let step = 'The website could not be read. Check the address and access permissions.';
     try {
@@ -439,7 +443,10 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
         retryLater = e.retry;
         terminal = !e.retry;
       } else if (e instanceof AuditWait) error = e.message;
-      else if (e instanceof ReaderTimedOut) {
+      else if (e instanceof BrowserBusy) {
+        browserBusy = true;
+        error = 'Waiting for the browser reader.';
+      } else if (e instanceof ReaderTimedOut) {
         readerTimeout = true;
         error = 'The AI reader timed out on this company three times. Check the company manually.';
       }
@@ -476,6 +483,12 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
               const due = Date.now() + (attempts === 1 ? 2 : 18) * hour;
               if (due < row.retry_until) return update(row, 'queued', attempts, error, due);
               terminal = true;
+            }
+            // The browser was busy: try again later without using an attempt or the website window.
+            if (browserBusy) {
+              // Waiting for the browser must not use up the website retry window.
+              if (row.retry_until != null) row.retry_until += browserRetryMs;
+              return update(row, 'queued', row.attempts, error, Date.now() + browserRetryMs);
             }
             if (readerTimeout && attempts < 3) {
               // The website was read this time: an older website deadline is over,

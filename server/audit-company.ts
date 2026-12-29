@@ -29,7 +29,7 @@ import {
   ShortWebsiteError,
   WebsiteHttpError,
 } from './network';
-import { pageReader } from './page-reader';
+import { BrowserBusy, pageReader } from './page-reader';
 import { supplementText } from './website-fallback';
 import { publishedHtml } from './published-html';
 import { recordCompanyCheck } from './record-company-check';
@@ -256,6 +256,7 @@ async function readAuditSite(
 ) {
   let move: string | undefined;
   let browser: typeof fetchWebsite | undefined;
+  let busyLinks = false;
   let originalFailure: unknown;
   const policies = new Map<string, string>();
   const reader = pageReader(policies);
@@ -263,7 +264,11 @@ async function readAuditSite(
   const read: typeof fetchWebsite = !reader
     ? plain
     : async (url, options) => {
-        if (browser) return browser(url, options);
+        if (browser)
+          return browser(url, options).catch((error) => {
+            if (error instanceof BrowserBusy) busyLinks = true;
+            throw error;
+          });
         if (url !== guarded.startUrl.href) return plain(url, options);
         // A redirect can fail while reading the next host's robots.txt. That is
         // a policy failure, even when the error code looks like a homepage 403.
@@ -293,8 +298,9 @@ async function readAuditSite(
           originalFailure = original;
           try {
             return await browser(url, options);
-          } catch {
+          } catch (error) {
             if (transport.active && !transport.active()) throw Error('Audit lease ended');
+            if (error instanceof BrowserBusy) throw error;
             throw original;
           }
         }
@@ -348,6 +354,8 @@ async function readAuditSite(
       isAllowed: (url) => !seen.has(pageKey(url)) && guarded.isAllowed(url),
     },
   );
+  // A linked page skipped only because the browser was busy may hold the only proof.
+  if (busyLinks) throw new BrowserBusy('The browser reader is busy.');
   return { pages, browser: !!browser, originalFailure };
 }
 

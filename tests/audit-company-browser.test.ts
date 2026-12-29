@@ -12,6 +12,7 @@ import {
   type Transport,
 } from '../server/audit-company';
 import { fetchWebsite, ShortWebsiteError, WebsiteHttpError } from '../server/network';
+import { BrowserBusy, browserSlots } from '../server/page-reader';
 import { createGuardedCompanyFetch } from '../server/dna-sources';
 import { HttpError } from '../server/validation';
 import { websiteIssues } from '../server/website-moves';
@@ -139,7 +140,6 @@ test('browser failures preserve the plain reason and retry decision', async (t) 
   const { run, requests, fake } = await setup(t);
   t.mock.method(console, 'warn', () => {});
   for (const reply of [
-    () => Response.json({ error: 'busy' }, { status: 503 }),
     () => Response.json({ ...page, status: 404 }),
     () => Response.json({ ...page, finalUrl: 'http://127.0.0.1/' }),
     () => Response.json({ ...page, html: '<p>empty</p>' }),
@@ -154,7 +154,19 @@ test('browser failures preserve the plain reason and retry decision', async (t) 
     run(coded('ECONNRESET')),
     (error) => error instanceof AuditWebsiteFailure && error.retry && /reset/.test(error.message),
   );
-  assert.equal(requests.length, 6);
+  assert.equal(requests.length, 5);
+});
+
+test('a busy browser sends the company back to the queue without a failure', async (t) => {
+  const { run, fake } = await setup(t);
+  t.mock.method(console, 'warn', () => {});
+  fake.reply = () => Response.json({ error: 'busy' }, { status: 503 });
+  await assert.rejects(run(new WebsiteHttpError(403)), (error) => error instanceof BrowserBusy);
+  const { size, waitMs } = browserSlots;
+  t.after(() => Object.assign(browserSlots, { size, waitMs }));
+  Object.assign(browserSlots, { size: 0, waitMs: 5 });
+  fake.reply = () => Response.json(page);
+  await assert.rejects(run(new WebsiteHttpError(403)), (error) => error instanceof BrowserBusy);
 });
 
 test('a browser redirect must pass robots and the existing landing decision', async (t) => {
