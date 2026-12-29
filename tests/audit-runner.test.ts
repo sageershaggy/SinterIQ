@@ -1188,6 +1188,18 @@ test('backoff doubles to two hours, then requires usage newer than the fifth fai
   assert.match(fail(), /10 min/);
 });
 
+test('failures inside one cooldown count once, so a burst does not jump to two hours', async (t) => {
+  const { db, state } = await setup(t);
+  state.claudeWeek = 1;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  await refreshReaders(db);
+  const blocked = () => readerBlocked(db, 'agy', 'sonnet', Date.now());
+  for (let i = 0; i < 7; i++) readerFailed(db, 'agy', 'sonnet', 'timed out');
+  t.mock.timers.tick(10 * 60_000);
+  assert.equal(blocked(), undefined);
+  assert.match(readerFailed(db, 'agy', 'sonnet', 'timed out'), /20 min/);
+});
+
 test('a readable site cannot block website-only results or expire a past website retry', async (t) => {
   let calls = 0;
   const { db, state, runner, add, begin } = await setup(t, {

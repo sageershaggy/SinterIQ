@@ -122,6 +122,10 @@ export function readerFailed(db: DB, key: string, reader: AuditReader, reason: s
   const failures = poolOf(db).readerFailures;
   const id = key + ':' + reader;
   const last = failures.get(id);
+  // Calls already running when the reader first failed finish inside the same
+  // cooldown; they are the same outage and must not double the wait again.
+  if (last && Date.now() < last.until)
+    return reason + ' (retry in ' + Math.ceil((last.until - Date.now()) / 60_000) + ' min)';
   const count = (last?.count ?? 0) + 1;
   const engineFailures = engine ? (last?.engineFailures ?? 0) + 1 : 0;
   const failedAt = Date.now();
