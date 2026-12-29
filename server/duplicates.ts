@@ -13,6 +13,7 @@ import { isPrivateContactField, redactContact, stageOpen } from './contact-priva
 import { listData, storedListData } from './import';
 import { currentStage } from './stages';
 import { stageSql } from './stage-sql';
+import { isValidTaskOwner } from './tasks';
 import { HttpError, positiveId } from './validation';
 import {
   duplicateReasonLabels,
@@ -1454,6 +1455,26 @@ export function executeMerge(
     }
 
     // 6. Move all standard multi-row child tables (including `tasks` if present!).
+    // Prefer an eligible assignee, then a click, then the surviving company's reminder.
+    if (tableHasColumn(db, 'tasks', 'email_activity')) {
+      const pair = { project: project.id, keep: keep.id, drop: drop.id };
+      const reminders = db
+        .prepare(
+          `SELECT id,owner_id FROM tasks WHERE project_id=@project AND lead_id IN (@keep,@drop)
+             AND done_at IS NULL AND email_activity IS NOT NULL
+           ORDER BY email_activity='click' DESC, lead_id=@keep DESC`,
+        )
+        .all(pair) as { id: number; owner_id: number }[];
+      if (reminders.length > 1) {
+        const preferred =
+          reminders.find((task) => isValidTaskOwner(db, project.id, task.owner_id)) ?? reminders[0];
+        db.prepare(
+          `UPDATE tasks SET done_at=@stamp,updated_at=@stamp
+           WHERE project_id=@project AND lead_id IN (@keep,@drop)
+             AND done_at IS NULL AND email_activity IS NOT NULL AND id<>@preferred`,
+        ).run({ ...pair, stamp, preferred: preferred.id });
+      }
+    }
     const standardTables = [
       'email_messages',
       'email_deliveries',

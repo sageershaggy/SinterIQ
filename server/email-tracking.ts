@@ -3,6 +3,7 @@ import type { Express, Request, Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { hash, type DB } from './database';
 import { issueOpenToken, withOpenPixel } from './funnel-opens';
+import { queueEmailActivity } from './email-activity-tasks';
 
 /**
  * Counting opens and link clicks on outgoing email. outreach.send calls trackMessage as its last
@@ -172,11 +173,12 @@ interface LinkRow {
 
 /** Records one followed link, and marks it when it looks like a scanner rather than a person. */
 function recordClick(db: DB, link: LinkRow, atMs: number) {
-  db.transaction(() => {
+  const { project_id, lead_id, message_id } = link;
+  const save = db.transaction(() => {
     const total = db
-      .prepare('SELECT COUNT(*) FROM email_link_clicks WHERE message_id=?')
+      .prepare('SELECT COUNT(*) FROM email_link_clicks WHERE project_id=? AND message_id=?')
       .pluck()
-      .get(link.message_id) as number;
+      .get(project_id, message_id) as number;
     if (total >= MAX_CLICKS_PER_MESSAGE) return;
     // Some gateways follow the links before they accept the message.
     const sending = db
@@ -184,25 +186,35 @@ function recordClick(db: DB, link: LinkRow, atMs: number) {
         `SELECT 1 FROM email_deliveries
          WHERE project_id=? AND lead_id=? AND message_id=? AND status='SENDING'`,
       )
-      .get(link.project_id, link.lead_id, link.message_id);
+      .get(project_id, lead_id, message_id);
     const sweptFrom = atMs - SCANNER_SWEEP_MS;
     const swept = db
       .prepare(
-        'SELECT 1 FROM email_link_clicks WHERE message_id=? AND clicked_ms>=? AND link_id<>? LIMIT 1',
+        `SELECT 1 FROM email_link_clicks
+         WHERE project_id=? AND message_id=? AND clicked_ms>=? AND link_id<>? LIMIT 1`,
       )
-      .get(link.message_id, sweptFrom, link.id);
+      .get(project_id, message_id, sweptFrom, link.id);
     // The first link of a sweep looked like a person until the next one was followed.
     if (swept)
       db.prepare(
-        'UPDATE email_link_clicks SET automatic=1 WHERE message_id=? AND clicked_ms>=?',
-      ).run(link.message_id, sweptFrom);
+        'UPDATE email_link_clicks SET automatic=1 WHERE project_id=? AND message_id=? AND clicked_ms>=?',
+      ).run(project_id, message_id, sweptFrom);
     const automatic =
       sending || swept || atMs - (link.accepted_ms ?? link.created_ms) < SCANNER_AFTER_SEND_MS;
-    db.prepare(
+    const result = db.prepare(
       `INSERT INTO email_link_clicks (project_id,lead_id,message_id,link_id,clicked_ms,automatic)
        VALUES (?,?,?,?,?,?)`,
-    ).run(link.project_id, link.lead_id, link.message_id, link.id, atMs, automatic ? 1 : 0);
-  }).immediate();
+    ).run(project_id, lead_id, message_id, link.id, atMs, automatic ? 1 : 0);
+    if (!automatic) return Number(result.lastInsertRowid);
+  });
+  const clickId = save.immediate();
+  if (clickId) {
+    queueEmailActivity(
+      db,
+      { project_id, message_id, atMs, kind: 'click', clickId },
+      SCANNER_SWEEP_MS + 1,
+    );
+  }
 }
 
 const unavailable =

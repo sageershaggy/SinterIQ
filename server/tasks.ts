@@ -9,6 +9,7 @@ import { calendarDay, HttpError, positiveId } from './validation';
 import { savedWorkspaceZone } from './workspace-profile-schema';
 import {
   calendarDayInTimeZone,
+  calendarDayPartsInTimeZone,
   dayStartIsoInTimeZone,
   parseTimeZone,
   type ParsedTimeZone,
@@ -157,18 +158,22 @@ function accountCanReachProject(
   );
 }
 
-function assertValidOwner(db: DB, projectId: number, ownerId: number) {
+export function isValidTaskOwner(db: DB, projectId: number, ownerId: number) {
   const account = db
     .prepare('SELECT id, role, active, removed_at FROM accounts WHERE id = ?')
     .get(ownerId) as
     | { id: number; role: Role; active: number; removed_at: string | null }
     | undefined;
-  if (
-    !account ||
-    !account.active ||
-    account.removed_at !== null ||
-    !accountCanReachProject(db, account, projectId)
-  ) {
+  return Boolean(
+    account &&
+    account.active &&
+    account.removed_at === null &&
+    accountCanReachProject(db, account, projectId),
+  );
+}
+
+function assertValidOwner(db: DB, projectId: number, ownerId: number) {
+  if (!isValidTaskOwner(db, projectId, ownerId)) {
     throw new HttpError(400, 'Choose an active person on this project.');
   }
 }
@@ -189,6 +194,13 @@ function resolveTaskTimeZone(db: DB, rawTz: string | undefined): ParsedTimeZone 
   const parsed = tzSchema.safeParse(rawTz);
   if (!parsed.success) throw new HttpError(400, 'Unknown timezone.');
   return parsed.data;
+}
+
+/** End of the workspace calendar day, including days with a clock change. */
+export function taskDayEnd(db: DB, atMs: number, daysAhead: number) {
+  const tz = resolveTaskTimeZone(db, undefined);
+  const { year, month, day } = calendarDayPartsInTimeZone(atMs, tz, daysAhead);
+  return new Date(Date.parse(dayStartIsoInTimeZone(year, month, day, tz, 1)) - 1000).toISOString();
 }
 
 /**
@@ -622,9 +634,10 @@ export function installTasks(
 
       db.prepare(
         `UPDATE tasks
-           SET title = ?, lead_id = ?, owner_id = ?, due_at = ?, updated_at = ?
+           SET email_activity = CASE WHEN lead_id IS ? THEN email_activity END,
+               title = ?, lead_id = ?, owner_id = ?, due_at = ?, updated_at = ?
            WHERE id = ? AND project_id = ?`,
-      ).run(nextTitle, nextLeadId, nextOwnerId, nextDueAt, stamp, existing.id, project.id);
+      ).run(nextLeadId, nextTitle, nextLeadId, nextOwnerId, nextDueAt, stamp, existing.id, project.id);
 
       audit(db, project.id, user.name, 'task.updated', `Task #${existing.id}`);
       return readTask(db, project.id, existing.id, tz)!;
@@ -660,6 +673,22 @@ export function installTasks(
     return db.transaction(() => {
       const existing = editableTask(db, project.id, taskId, user, tz);
       if ((existing.done_at !== null) !== done) {
+        if (
+          !done &&
+          db
+            .prepare(
+              `
+          SELECT 1 FROM tasks t JOIN tasks other
+            ON other.project_id=t.project_id AND other.lead_id=t.lead_id
+            AND other.email_activity IS NOT NULL AND other.done_at IS NULL
+          WHERE t.project_id=? AND t.id=? AND t.email_activity IS NOT NULL`,
+            )
+            .get(project.id, taskId)
+        )
+          throw new HttpError(
+            409,
+            'This company already has an open email follow-up task.',
+          );
         const stamp = nowIso();
         db.prepare(
           'UPDATE tasks SET done_at = ?, updated_at = ? WHERE id = ? AND project_id = ?',

@@ -24,4 +24,12 @@ export function installTasksSchema(db: DB) {
     CREATE INDEX IF NOT EXISTS tasks_lead
       ON tasks(project_id, lead_id, done_at, due_at);
   `);
+  // Titles are editable and may also be used for unrelated, manually entered tasks.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='email_activity'").get())
+    db.exec(
+      "ALTER TABLE tasks ADD COLUMN email_activity TEXT CHECK(email_activity IN ('click','open'))",
+    );
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS tasks_open_email_activity
+    ON tasks(project_id,lead_id,email_activity)
+    WHERE done_at IS NULL AND email_activity IS NOT NULL`);
 }

@@ -1139,7 +1139,7 @@ export function createApp(options: {
   installTemplateLibrary(app, { db, getProject, getLead });
   const sendLater = createSendLater({ db, secrets, getProject, getLead, outreach, funnels, clock });
   sendLater.install(app);
-  installEmailReports(app, { db, getProject });
+  installEmailReports(app, { db, getProject, clock: options.clock });
   const archiveOps = installArchive(app, { db, getProject });
   installAssistantQuality(app, { db, clock });
   // Assistant chat configs, shared by chat and the Next box (which offers chat prompts only when chat is ready).

@@ -1,5 +1,22 @@
 export const BEST_SEND_TIME_MIN_SAMPLE = 20;
 
+export interface EmailActivityRow {
+  message_id: number;
+  lead_id: number;
+  company: string;
+  owner: string | null;
+  to_email: string;
+  subject: string;
+  clicks: number;
+  opens: number;
+  last_activity_ms: number;
+}
+
+export interface EmailActivityPage {
+  rows: EmailActivityRow[];
+  has_more: boolean;
+}
+
 export const weekdayLabels: Record<number, string> = {
   1: 'Mon',
   2: 'Tue',

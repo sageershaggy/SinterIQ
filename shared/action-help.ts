@@ -201,7 +201,11 @@ export const actionHelp = {
   'sequences.outbox_edit': 'Change the send time or edit the message. To revise approved AI text, cancel to draft first.',
   'sequences.outbox_cancel': 'Stop this scheduled send and request a draft for the sender.',
   'sequences.outbox_restore': 'Restore your own blocked or cancelled email to drafts.',
-  'sequences.reports_refresh': 'Recalculate template, sequence step, and send-time reply metrics.',
+  'sequences.reports_refresh': 'Reload recent email activity and recalculate all email reports.',
+  'sequences.activity_company': 'Select a company to open its email history and composer.',
+  'sequences.activity_tasks': 'A repeat open at least an hour after the first creates a reminder for tomorrow. A click replaces it with a call task for today. Further opens create no reminders while that task is open.',
+  'sequences.activity_filter': 'Show emails by their latest matching click or open. Clicks exclude suspected scanners. Opens include automatic image loads.',
+  'sequences.activity_days': 'Filter by when the activity happened. Counts include all clicks and opens since each email was sent.',
 
   // Inbox
   'inbox.refresh': 'Reload waiting and matched replies for this project.',

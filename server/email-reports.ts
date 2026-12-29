@@ -1,4 +1,7 @@
 import type { Express } from 'express';
+import { z } from 'zod';
+import { seesHiddenContacts } from './contact-privacy';
+import { canReach } from './lead-query';
 import type { DB } from './database';
 import { HttpError, positiveId } from './validation';
 import {
@@ -12,6 +15,8 @@ import {
 import {
   BEST_SEND_TIME_MIN_SAMPLE,
   buildSendTimeCells,
+  type EmailActivityPage,
+  type EmailActivityRow,
   type EmailCounts,
   type EmailPerformanceReport,
   type EmailRates,
@@ -526,14 +531,82 @@ export function computeEmailPerformanceReport(
   };
 }
 
+const activityQuery = z
+  .object({
+    activity: z.enum(['all', 'clicked', 'opened']).default('all'),
+    days: z.enum(['7', '30']).default('7'),
+    page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  })
+  .strict();
+
+// The open ledger stores the first and latest timestamps and a lifetime total.
+// Filter on the last matching event, keeping both counts for the whole email.
+function emailActivity(
+  db: DB,
+  projectId: number,
+  query: z.infer<typeof activityQuery>,
+  nowMs: number,
+): EmailActivityPage {
+  const pageSize = 25;
+  const rows = db
+    .prepare(
+      `
+    WITH events AS (
+      SELECT lead_id,message_id,COUNT(*) clicks,0 opens,MAX(clicked_ms) click_ms,NULL open_ms
+      FROM email_link_clicks WHERE project_id=@project AND automatic=0
+      GROUP BY lead_id,message_id
+      UNION ALL
+      SELECT lead_id,message_id,0,open_count,NULL,
+        round(unixepoch(coalesce(last_opened_at,first_opened_at),'subsec')*1000)
+      FROM funnel_message_opens
+      WHERE project_id=@project AND message_id IS NOT NULL AND open_count>0
+    ), activity AS (
+      SELECT lead_id,message_id,sum(clicks) clicks,sum(opens) opens,
+        MAX(CASE @activity WHEN 'clicked' THEN click_ms WHEN 'opened' THEN open_ms
+            ELSE coalesce(click_ms,open_ms) END) last_activity_ms
+      FROM events GROUP BY lead_id,message_id
+      HAVING last_activity_ms>=@since
+    )
+    SELECT e.*,l.name company,a.name owner,m.to_email,m.subject
+    FROM activity e
+    JOIN email_messages m ON m.project_id=@project AND m.lead_id=e.lead_id
+      AND m.id=e.message_id AND m.status='SENT'
+    JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id
+    LEFT JOIN accounts a ON a.id=l.assigned_to
+    ORDER BY e.last_activity_ms DESC,e.message_id DESC LIMIT @limit OFFSET @offset
+  `,
+    )
+    .all({
+      project: projectId,
+      activity: query.activity,
+      since: nowMs - Number(query.days) * 86_400_000,
+      limit: pageSize + 1,
+      offset: (query.page - 1) * pageSize,
+    }) as EmailActivityRow[];
+  return { rows: rows.slice(0, pageSize), has_more: rows.length > pageSize };
+}
+
 export function installEmailReports(
   app: Express,
   deps: {
     db: DB;
+    clock?: () => number;
     getProject: (db: DB, id: number, user: User) => Project;
   },
 ) {
   const { db, getProject } = deps;
+
+  app.get('/api/projects/:projectId/reports/email-activity', (req, res) => {
+    if (req.user.role === 'sales' || !seesHiddenContacts(req))
+      throw new HttpError(403, 'Sales cannot view outreach performance reports.');
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    if (req.viewAs && !canReach(db, req.viewAs, project.id))
+      throw new HttpError(404, 'Project not found.');
+    const query = activityQuery.parse(req.query);
+    res
+      .set('Cache-Control', 'no-store')
+      .json(emailActivity(db, project.id, query, deps.clock?.() ?? Date.now()));
+  });
 
   app.get('/api/projects/:projectId/reports/email-performance', (req, res) => {
     if (req.user.role === 'sales') {

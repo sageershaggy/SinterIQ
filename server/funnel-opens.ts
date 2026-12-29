@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { Express, Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { hash, now, type DB } from './database';
+import { queueEmailActivity } from './email-activity-tasks';
 
 /**
  * Counting opens, for every outgoing email that has an HTML part. server/email-tracking.ts decides
@@ -13,7 +14,7 @@ import { hash, now, type DB } from './database';
  * image, GET /e/o/<token>.gif records the first time and counts the fetch. Like the unsubscribe
  * page, the route sits outside /api: no session and no CSRF header, because the recipient's mail
  * app is the caller and the token is the only authority. Unlike it, the route never changes a
- * preference: an image load is something mail apps do on their own, so it may only ever count.
+ * preference. Repeated opens an hour apart can prompt an internal follow-up after the response.
  *
  * The answer never says whether a token matched: every request, a rate-limited one included,
  * gets the same image with the same headers. Nothing about the reader is kept — no address, no
@@ -100,7 +101,7 @@ export function installOpenTracking(
     `UPDATE funnel_message_opens
      SET open_count=open_count+1,first_opened_at=COALESCE(first_opened_at,@at),last_opened_at=@at
      WHERE token_hash=@token
-     RETURNING project_id,lead_id,enrollment_id,step,open_count`,
+     RETURNING project_id,lead_id,enrollment_id,step,open_count,message_id,first_opened_at,last_opened_at`,
   );
   const limit = rateLimit({
     windowMs: 60_000,
@@ -120,6 +121,9 @@ export function installOpenTracking(
           enrollment_id: number;
           step: number;
           open_count: number;
+          message_id: number | null;
+          first_opened_at: string;
+          last_opened_at: string;
         }
       | undefined;
     try {
@@ -133,6 +137,12 @@ export function installOpenTracking(
       console.error('[mail] Open not saved:', (error as { code?: string }).code || 'UnknownError');
     }
     answer(res);
+    if (updated?.message_id && updated.open_count >= 2) {
+      const { project_id, lead_id, message_id } = updated;
+      const atMs = Date.parse(updated.last_opened_at);
+      if (atMs - Date.parse(updated.first_opened_at) >= 3_600_000)
+        queueEmailActivity(db, { project_id, lead_id, message_id, atMs, kind: 'open' });
+    }
     // Fire hot-open alert asynchronously once per token when open_count transitions 1 -> 2.
     if (updated && updated.open_count === 2 && options?.onHotOpen) {
       const handler = options.onHotOpen;

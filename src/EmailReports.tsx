@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import {
   weekdayLabels,
+  type EmailActivityPage,
   type BestSendTimeCell,
   type EmailMetrics,
   type EmailPerformanceReport,
 } from '../shared/email-reports';
 import { stepChannelLabels, type FunnelStepChannel } from '../shared/funnels';
 import { api, cancelRequest, endRequest, startRequest } from './api';
-import { ActionWithTip, Badge, DataTable, EmptyState, ListLoadError, PageHelp, Spinner } from './ui';
+import { ActionWithTip, Badge, DataTable, EmptyState, InfoTip, ListLoadError, PageHelp, Spinner } from './ui';
 import './C4EmailTools.css';
 
 function fmtPct(rate: number | null): string {
@@ -67,7 +68,143 @@ function MetricCells({ row }: { row: EmailMetrics }) {
   );
 }
 
+function EmailActivity({ projectId, refresh }: { projectId: number; refresh: number }) {
+  const [activity, setActivity] = useState('all');
+  const [days, setDays] = useState('7');
+  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const [data, setData] = useState<EmailActivityPage | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setData(null);
+    setError('');
+    const query = new URLSearchParams({ activity, days, page: String(page) });
+    void api<EmailActivityPage>(`/projects/${projectId}/reports/email-activity?${query}`, {
+      signal,
+    })
+      .then((result) => {
+        if (!signal.aborted) setData(result);
+      })
+      .catch((e: Error) => {
+        if (!signal.aborted) setError(e.message);
+      });
+    return () => controller.abort();
+  }, [projectId, activity, days, page, refresh, retry]);
+
+  return (
+    <section className="panel c4-section" aria-label="Who opened or clicked">
+      <div className="c4-toolbar">
+        <h3 style={{ margin: 0 }}>
+          Who opened or clicked{' '}
+          <InfoTip id="sequences.activity_tasks" label="About follow-up tasks" />
+        </h3>
+        <div className="c4-filters">
+          <ActionWithTip id="sequences.activity_filter">
+            <select
+              aria-label="Email activity"
+              value={activity}
+              onChange={(e) => {
+                setActivity(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="all">Opened or clicked</option>
+              <option value="clicked">Clicked</option>
+              <option value="opened">Opened</option>
+            </select>
+          </ActionWithTip>
+          <ActionWithTip id="sequences.activity_days">
+            <select
+              aria-label="Activity period"
+              value={days}
+              onChange={(e) => {
+                setDays(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+            </select>
+          </ActionWithTip>
+        </div>
+      </div>
+      {error ? (
+        <ListLoadError what="email activity" error={error} onRetry={() => setRetry(retry + 1)} />
+      ) : !data ? (
+        <Spinner text="Loading email activity…" />
+      ) : !data.rows.length ? (
+        <EmptyState title="No matching emails">
+          {page > 1 ? 'Go back to the previous page.' : 'Try another activity or time period.'}
+        </EmptyState>
+      ) : (
+        <DataTable
+          label="Recent email activity"
+          head={
+            <>
+              <th>
+                Company <InfoTip id="sequences.activity_company" />
+              </th>
+              <th>Sent to</th>
+              <th>Subject</th>
+              <th>Clicks</th>
+              <th>Opens (approx.)</th>
+              <th>Last activity</th>
+              <th>Owner</th>
+            </>
+          }
+        >
+          {data.rows.map((row) => (
+            <tr key={row.message_id}>
+              <td data-label="Company">
+                <a href={`#projects/${projectId}/leads/${row.lead_id}/outreach/email`}>
+                  {row.company}
+                </a>
+              </td>
+              <td data-label="Sent to">{row.to_email || '—'}</td>
+              <td data-label="Subject">{row.subject || '—'}</td>
+              <td data-label="Clicks">{row.clicks}</td>
+              <td data-label="Opens (approx.)">{row.opens}</td>
+              <td data-label="Last activity">
+                {new Date(row.last_activity_ms).toLocaleString(undefined, {
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                })}
+              </td>
+              <td data-label="Owner">{row.owner || 'Unassigned'}</td>
+            </tr>
+          ))}
+        </DataTable>
+      )}
+      {(page > 1 || data?.has_more) && (
+        <nav className="c4-filters" aria-label="Email activity pages">
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={page === 1}
+            onClick={() => setPage(page - 1)}
+          >
+            Previous
+          </button>
+          <span aria-live="polite">Page {page}</span>
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={!data?.has_more}
+            onClick={() => setPage(page + 1)}
+          >
+            Next
+          </button>
+        </nav>
+      )}
+    </section>
+  );
+}
+
 export function EmailReports({ projectId }: { projectId: number }) {
+  const [refresh, setRefresh] = useState(0);
   const [rawReport, setReport] = useState<EmailPerformanceReport | null>(null);
   const [loadedProject, setLoadedProject] = useState<number | null>(null);
   const report = loadedProject === projectId ? rawReport : null;
@@ -126,12 +263,17 @@ export function EmailReports({ projectId }: { projectId: number }) {
             type="button"
             className="button secondary small"
             disabled={loading}
-            onClick={() => void load()}
+            onClick={() => {
+              setRefresh(refresh + 1);
+              void load();
+            }}
           >
             <RefreshCw size={13} /> Refresh
           </button>
         </ActionWithTip>
       </div>
+
+      <EmailActivity key={projectId} projectId={projectId} refresh={refresh} />
 
       {error && (
         <ListLoadError
