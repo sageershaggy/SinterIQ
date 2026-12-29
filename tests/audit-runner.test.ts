@@ -31,6 +31,7 @@ import { upsertDnaSource } from '../server/dna-sources';
 import { hash, now, type DB } from '../server/database';
 import { saveProjectAi } from '../server/project-ai';
 import {
+  canDo,
   poolOf,
   readerBlocked,
   readerFailed,
@@ -144,6 +145,9 @@ test('strict form, every quoted source, hidden quotes, address coverage and two 
   );
   assert.equal(modelFor('audit_opus'), 'claude-opus-5-5');
   assert.equal(modelFor('audit_sonnet'), 'claude-sonnet-5-5');
+  assert.equal(modelFor('audit_gemini'), 'gemini-4-neon-high');
+  for (const worker of ['agy', 'agy-2', 'codex', 'codex-2', 'claude-1'])
+    assert.equal(canDo(worker, 'audit_gemini'), worker.startsWith('agy'));
   const line = { ...good(1), dna: { offer: 'ok' } };
   const verify = (raw: unknown) => verifyReader(input, raw);
   for (const invalid of [
@@ -480,7 +484,9 @@ async function setup(t: TestContext, transport: Transport = {}) {
     refuse: false,
     five: 1,
     week: 1,
-    claudeWeek: undefined as number | undefined,
+    claudeWeek: 1,
+    gemini: true,
+    geminiModel: 'gemini-4-neon-high',
     renews: new Date(Date.now() + 5 * 86400000).toISOString(),
     claude: false,
     edit: false,
@@ -506,18 +512,31 @@ async function setup(t: TestContext, transport: Transport = {}) {
         auditReaders: state.capable,
         slots: state.slots,
         active: state.occupied,
-        usageByOp:
-          state.claudeWeek === undefined
-            ? undefined
-            : {
-                audit_sonnet: {
-                  weekly: {
-                    used: 100 - state.claudeWeek * 100,
-                    resetsAt: state.renews,
-                    observedAt: now(),
-                  },
+        usageByOp: state.claude
+          ? undefined
+          : {
+              audit_sonnet: {
+                weekly: {
+                  used: 100 - state.claudeWeek * 100,
+                  resetsAt: state.renews,
+                  observedAt: now(),
                 },
               },
+              audit_gemini: state.gemini
+                ? {
+                    weekly: {
+                      used: 100 - state.week * 100,
+                      resetsAt: state.renews,
+                      observedAt: now(),
+                    },
+                    fiveHour: {
+                      used: 100 - state.five * 100,
+                      resetsAt: state.renews,
+                      observedAt: now(),
+                    },
+                  }
+                : undefined,
+            },
         quota: { observedAt: now(), weekly: bucket(state.week), fiveHour: bucket(state.five) },
       });
     let body = '';
@@ -527,7 +546,7 @@ async function setup(t: TestContext, transport: Transport = {}) {
       state.leases.push(job);
       if (state.refuse) {
         const quota =
-          state.claudeWeek === undefined
+          state.failure === 'limit'
             ? undefined
             : {
                 observedAt: now(),
@@ -567,7 +586,9 @@ async function setup(t: TestContext, transport: Transport = {}) {
           ? 'claude-haiku'
           : state.claude
             ? job.op.slice(6)
-            : modelFor(job.op)!,
+            : job.op === 'audit_gemini'
+              ? state.geminiModel
+              : modelFor(job.op)!,
       data: line,
       usage: { input: 50, output: 10, thinking: 0, cache_read: 0 },
     });
@@ -987,7 +1008,7 @@ test('real bulk leases, blind prompts, append DNA, gate, undo and unchanged stag
   const initial = stages();
   await begin();
   await runner.runNext();
-  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_opus']);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_gemini']);
   assert.ok(state.leases.every((l) => l.bulk));
   assert.equal(state.prompts[0], state.prompts[1]);
   assert.doesNotMatch(state.prompts[0], /private junk|secret text|confidential note/);
@@ -1052,7 +1073,6 @@ for (const failure of ['worker', 'agy_failed', 'malformed', 'timeout', 'lost', '
     state.failure = failure;
     state.refuse = failure === 'limit';
     await runner.runNext();
-    await runner.runNext();
     assert.deepEqual(
       db.prepare('SELECT state,attempts,last_error,done_day FROM audit_queue').get(),
       { state: 'queued', attempts: 2, last_error: '', done_day: null },
@@ -1077,7 +1097,7 @@ for (const failure of ['worker', 'agy_failed', 'malformed', 'timeout', 'lost', '
   });
 }
 
-test('an Opus timeout drops the partial pair and leaves Sonnet available with Codex', async (t) => {
+test('a Gemini timeout drops the partial pair and leaves Sonnet available with Codex', async (t) => {
   const { db, state, runner, add, begin } = await setup(t);
   await add();
   await begin(1);
@@ -1085,10 +1105,10 @@ test('an Opus timeout drops the partial pair and leaves Sonnet available with Co
     state.failure = 'timeout';
   };
   await runner.runNext();
-  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_opus']);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_gemini']);
   assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
   assert.equal(db.prepare('SELECT count(*) FROM audit_readings').pluck().get(), 0);
-  assert.ok(readerBlocked(db, 'agy', 'opus', Date.now()));
+  assert.ok(readerBlocked(db, 'agy', 'gemini', Date.now()));
   assert.equal(readerBlocked(db, 'agy', 'sonnet', Date.now()), undefined);
   state.afterFirst = () => {};
   state.failure = '';
@@ -1096,7 +1116,7 @@ test('an Opus timeout drops the partial pair and leaves Sonnet available with Co
   poolOf(db).looks.clear();
   await runner.runNext();
   assert.equal(codex.calls.length, 1);
-  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_opus', 'audit_sonnet']);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_gemini', 'audit_sonnet']);
   assert.equal(auditProgress(db).checked, 1);
 });
 
@@ -1119,14 +1139,14 @@ test('a weekly limit between readers frees the slot for website work', async (t)
   state.renews = '2027-01-03T00:00:00Z';
   state.afterFirst = () => {
     t.mock.timers.tick(1000);
-    state.claudeWeek = 0;
+    state.week = 0;
     poolOf(db).looks.clear();
   };
   const first = await add();
   await add(1);
   await begin(1);
   await runner.runNext();
-  assert.ok(auditProgress(db).waiting.includes('agy — Claude weekly limit (renews 3 Jan)'));
+  assert.ok(auditProgress(db).waiting.includes('agy — Gemini weekly limit (renews 3 Jan)'));
   assert.equal(auditProgress(db).working, 0);
   assert.deepEqual(state.ops, ['audit_sonnet']);
   assert.equal(db.prepare('SELECT sum(attempts) FROM audit_queue').pluck().get(), 0);
@@ -1365,10 +1385,124 @@ async function codexReader(t: TestContext, db: DB, extra = false) {
   return state;
 }
 
-test('two Codex bridges wait for a distinct reader and agy reports its Claude renewal', async (t) => {
+test('Codex pairs with Gemini while Claude is exhausted and returns to Claude on renewal', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const codex = await codexReader(t, db);
+  state.claudeWeek = 0;
+  const id = await add();
+  await add(2);
+  await begin(1);
+  await runner.runNext();
+  assert.deepEqual(state.ops, ['audit_gemini']);
+  assert.equal(codex.calls.length, 1);
+  assert.equal(state.systems[0], auditPrompt);
+  assert.equal(state.prompts[0], codex.calls[0].input.parts[0].text);
+  const lead = activeCompany(db, 1, id)!;
+  assert.equal(currentCheck(db, lead).checked, true);
+  assert.deepEqual(
+    auditReadings(db, lead).map((r) => r.model),
+    ['agy/codex-gpt-6-luna', 'agy/gemini-4-neon-high'],
+  );
+
+  state.claudeWeek = 1;
+  poolOf(db).looks.clear();
+  await runner.runNext();
+  assert.deepEqual(state.ops, ['audit_gemini', 'audit_sonnet']);
+  assert.equal(codex.calls.length, 2);
+});
+
+test('two Gemini workers cannot supply both readings, even with spare slots', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  writeFileSync(
+    join(dirname(db.name), 'bridge-containers.json'),
+    JSON.stringify([{ key: 'agy-2', url: process.env.AGY_BRIDGE_URL, token: 'b'.repeat(64) }]),
+  );
+  state.claudeWeek = 0;
+  const id = await add();
+  await begin();
+  await runner.runNext();
+  assert.match(auditProgress(db).waiting, /second reader family/);
+  assert.equal(state.leases.length, 0);
+  assert.equal(activeCompany(db, 1, id)!.check_id, null);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+});
+
+test('an old agy bridge cannot pair Sonnet with Opus or run Gemini', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  state.gemini = false;
+  await add();
+  await begin();
+  await runner.runNext();
+  assert.equal(state.leases.length, 0);
+  assert.match(auditProgress(db).waiting, /Gemini reader unavailable/);
+  assert.equal(auditProgress(db).checked, 0);
+});
+
+test('Gemini and Codex each respect their own weekly hold while Claude is exhausted', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const codex = await codexReader(t, db);
+  state.claudeWeek = 0;
+  state.week = 0.4; // 10% usable after the 30% project reserve
+  await add();
+  await begin();
+  await runner.runNext();
+  assert.match(auditProgress(db).waiting, /agy — weekly hold/);
+  state.week = 1;
+  codex.used = 99;
+  poolOf(db).looks.clear();
+  await runner.runNext();
+  assert.match(auditProgress(db).waiting, /codex — weekly hold/);
+  assert.equal(codex.calls.length, 0);
+  assert.equal(state.leases.length, 0);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+});
+
+test('a different Gemini model cannot complete a pair with Codex', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const codex = await codexReader(t, db);
+  state.claudeWeek = 0;
+  state.geminiModel = 'gemini-4-neon-low';
+  await add();
+  await begin();
+  await runner.runNext();
+  assert.deepEqual(state.ops, ['audit_gemini']);
+  assert.equal(codex.calls.length, 1);
+  assert.match(auditProgress(db).waiting, /Unexpected audit model.*Gemini/);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+  assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 0);
+  assert.equal(db.prepare('SELECT count(*) FROM audit_readings').pluck().get(), 0);
+});
+
+test('Codex cannot report the Gemini model and count as a separate family', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const codex = await codexReader(t, db);
+  codex.model = 'gemini-4-neon-high';
+  state.claudeWeek = 0;
+  await add();
+  await begin();
+  await runner.runNext();
+  assert.match(auditProgress(db).waiting, /Unexpected audit model.*Codex/);
+  assert.equal(state.leases.length, 0);
+  assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 0);
+});
+
+test('disabling Gemini between readings cannot substitute Opus for a different family', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  state.afterFirst = () => configureAudit(db, { config: { families: ['claude', 'codex'] } });
+  await add();
+  await begin();
+  await runner.runNext();
+  assert.deepEqual(state.ops, ['audit_sonnet']);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+  assert.equal(db.prepare('SELECT count(*) FROM audit_readings').pluck().get(), 0);
+  assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 0);
+});
+
+test('without Gemini enabled, two Codex bridges wait for Claude to renew', async (t) => {
   const { db, state, runner, add, begin } = await setup(t);
   const codex = await codexReader(t, db);
   const extra = await codexReader(t, db, true);
+  configureAudit(db, { config: { families: ['claude', 'codex'] } });
   state.claudeWeek = 0;
   const id = await add();
   await begin();
@@ -1627,7 +1761,7 @@ test('one runner, two companies at once, lower worker cap wins', async (t) => {
   assert.equal(state.peak, 1);
   assert.equal(auditProgress(db).queued, 2);
 });
-for (const rejected of ['audit_sonnet', 'audit_opus']) {
+for (const rejected of ['audit_sonnet', 'audit_gemini']) {
   test(
     'correct only the rejected ' + rejected + ' reading, with a fresh lease and blind peer',
     async (t) => {
@@ -1639,7 +1773,7 @@ for (const rejected of ['audit_sonnet', 'audit_opus']) {
       };
       await begin();
       await runner.runNext();
-      assert.deepEqual(state.ops, ['audit_sonnet', rejected, 'audit_opus']);
+      assert.deepEqual(state.ops, ['audit_sonnet', rejected, 'audit_gemini']);
       assert.equal(state.leases.length, 3);
       const correction = state.ops.lastIndexOf(rejected);
       state.systems.forEach((prompt, i) => {
@@ -1660,9 +1794,9 @@ test('bad quotes get one correction then cool the model without a company failur
   state.invalid = true;
   await begin();
   for (let i = 0; i < 4; i++) await runner.runNext();
-  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet']);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet', 'audit_opus', 'audit_opus']);
   assert.match(state.systems[1], /Your last reply was rejected: Invalid audit quote\. Fix it\./);
-  assert.equal(state.reads, 1);
+  assert.equal(state.reads, 2);
   assert.equal(auditProgress(db).failed, 0);
   assert.equal(auditProgress(db).queued, 1);
   assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
@@ -1672,7 +1806,7 @@ test('bad quotes get one correction then cool the model without a company failur
   assert.equal(activeCompany(db, 1, id)!.check_id, null);
   assert.equal(db.prepare('SELECT count(*) FROM audit_journal').pluck().get(), 0);
 });
-test('a Claude container takes each lease and a concurrent edit prevents the second dispatch', async (t) => {
+test('a Claude container needs another family and a concurrent edit discards the pair', async (t) => {
   const { db, state, runner, add, begin } = await setup(t);
   const id = await add();
   state.claude = true;
@@ -1684,13 +1818,18 @@ test('a Claude container takes each lease and a concurrent edit prevents the sec
   setWorkerControl(db, 'agy', { paused: true });
   setWorkerControl(db, workerName(url), { limit: 1 });
   await begin();
+  await runner.runNext();
+  assert.equal(state.leases.length, 0);
+  const codex = await codexReader(t, db);
+  poolOf(db).looks.clear();
   state.edit = true;
   await runner.runNext();
   assert.equal(state.ops.length, 1);
   assert.equal(activeCompany(db, 1, id)!.check_id, null);
   state.edit = false;
   await runner.runNext();
-  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet', 'audit_opus']);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet']);
+  assert.equal(codex.calls.length, 2);
   assert.equal(auditProgress(db).checked, 1);
 });
 test('redirect is a review suggestion only and can be withdrawn', async (t) => {
@@ -1795,13 +1934,17 @@ test('the config migration preserves the audit lease and existing saved choices 
   );
   installDataAuditSchema(db);
   assert.deepEqual(auditProgress(db).config, {
+    families: ['claude', 'codex', 'gemini'],
     workers: null,
     keep_weekly: { percent: defaultKeepWeekly },
   });
   const config = { workers: ['agy'], keep_weekly: { percent: 0 } };
   configureAudit(db, { config });
   installDataAuditSchema(db);
-  assert.deepEqual(auditProgress(db).config, config);
+  assert.deepEqual(auditProgress(db).config, {
+    ...config,
+    families: ['claude', 'codex', 'gemini'],
+  });
   assert.deepEqual(db.prepare('SELECT running,owner,cursor FROM audit_control').get(), {
     running: 1,
     owner: 'active',
@@ -1822,10 +1965,15 @@ test('Manager controls reject invalid concurrency, support pause and refuse View
   await put({ ...start, at_once: 60 }).expect(200);
   assert.equal(auditProgress(db).at_once, 60);
   assert.deepEqual(auditProgress(db).config, {
+    families: ['claude', 'codex', 'gemini'],
     workers: null,
     keep_weekly: { percent: defaultKeepWeekly },
   });
   for (const config of [
+    { families: [] },
+    { families: ['claude', 'claude'] },
+    { families: ['gemini'] },
+    { families: ['sonnet', 'codex'] },
     { workers: [] },
     { workers: ['agy', 'agy'] },
     { workers: ['computer'] },
@@ -1833,7 +1981,11 @@ test('Manager controls reject invalid concurrency, support pause and refuse View
     { keep_weekly: { percent: -1 } },
   ])
     await put({ config }).expect(400);
-  const config = { workers: ['agy', 'codex-2'], keep_weekly: { percent: 20, workers: { agy: 0 } } };
+  const config = {
+    families: ['claude', 'codex'],
+    workers: ['agy', 'codex-2'],
+    keep_weekly: { percent: 20, workers: { agy: 0 } },
+  };
   await put({ config }).expect(200);
   await put(start).expect(200);
   assert.deepEqual(auditProgress(db).config, config);
@@ -1982,7 +2134,7 @@ test('matching verdicts use only the supporting quote for each field, with the c
     check.evidence.map((e) => [e.model, e.field, e.quote]),
     [
       ['agy/claude-sonnet-5-5', 'country', country],
-      ['agy/claude-opus-5-5', 'website', site],
+      ['agy/gemini-4-neon-high', 'website', site],
     ],
   );
   assert.deepEqual(
@@ -2007,7 +2159,7 @@ test('an agreed short name survives the saved check with its supporting reader a
   });
   const id = await lead({ name: 'Workshop Manufacturing', country: 'France', website });
   state.adjust = (line, op) => {
-    line.site.quote = op === 'audit_opus' ? quote : country;
+    line.site.quote = op === 'audit_gemini' ? quote : country;
   };
   await begin();
   await runner.runNext();
@@ -2015,7 +2167,7 @@ test('an agreed short name survives the saved check with its supporting reader a
   assert.equal(check.checked, true);
   const sites = check.evidence.filter((e) => e.field === 'website');
   assert.equal(sites.length, 1);
-  assert.equal(sites[0].model, 'agy/claude-opus-5-5');
+  assert.equal(sites[0].model, 'agy/gemini-4-neon-high');
   assert.equal(sites[0].quote, quote);
   assert.equal(sites[0].other_name?.name.toLowerCase(), 'workshop');
 });
@@ -2026,7 +2178,7 @@ test('a site disagreement keeps both scrubbed readings private to Managers and a
   state.adjust = (line, op) => {
     line.why = 'Check ' + op + ' ' + email + ' or +33 123 456 789';
     line.fix.city = email;
-    if (op === 'audit_opus') {
+    if (op === 'audit_gemini') {
       line.site.v = 'other';
       line.country.v = 'no';
       line.country.actual = 'Germany ' + email;
@@ -2102,7 +2254,7 @@ test('a site disagreement keeps both scrubbed readings private to Managers and a
   );
   assert.match(
     panel,
-    /Reader verdicts.*How reader verdicts work.*Reader 1.*Check audit_sonnet.*Reader 2.*Different company.*Check audit_opus/,
+    /Reader verdicts.*How reader verdicts work.*Reader 1 · Claude · agy\/claude-sonnet-5-5.*Check audit_sonnet.*Reader 2 · Gemini · agy\/gemini-4-neon-high.*Different company.*Check audit_gemini/,
   );
   assert.ok(panel.includes(site) && panel.includes(country));
   db.prepare('UPDATE leads SET contacts_erased_at=? WHERE project_id=1 AND id=?').run(now(), id);
@@ -2178,15 +2330,16 @@ test('a model refusal expires after 45 minutes even with unchanged health polls'
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 45 * 60_000 });
   state.failure = 'access';
   await runner.runNext();
+  await runner.runNext();
   state.failure = '';
   t.mock.timers.tick(45 * 60_000 - 1);
   await runner.runNext();
   assert.match(auditProgress(db).waiting, /model/i);
-  assert.equal(state.ops.length, 1);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_opus']);
   assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
   t.mock.timers.tick(1);
   await runner.runNext();
-  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet', 'audit_opus']);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_opus', 'audit_sonnet', 'audit_gemini']);
   assert.equal(auditProgress(db).checked, 1);
 });
 
@@ -2199,11 +2352,12 @@ for (const failure of ['access', 'unexpected']) {
       await begin();
       state.failure = failure;
       await runner.runNext();
+      await runner.runNext();
       assert.match(auditProgress(db).waiting, /model/i);
       state.failure = '';
       poolOf(db).looks.clear();
       await runner.runNext();
-      assert.equal(state.ops.length, 1);
+      assert.deepEqual(state.ops, ['audit_sonnet', 'audit_opus']);
       assert.match(auditProgress(db).waiting, /model/i);
       assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
       assert.equal(auditProgress(db).failed, 0);
@@ -2254,7 +2408,7 @@ for (const timeout of [false, true]) {
       assert.deepEqual(state.ops, [
         ...(timeout ? ['audit_sonnet'] : []),
         'audit_sonnet',
-        'audit_opus',
+        'audit_gemini',
       ]);
       assert.equal(auditProgress(db).checked, 1);
     },
@@ -2364,7 +2518,7 @@ test('pause immediately releases working rows and a late answer cannot complete 
   await Promise.all([running, resumed]);
   assert.equal(auditProgress(db).checked, 1);
   assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 1);
-  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet', 'audit_opus']);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet', 'audit_gemini']);
 });
 
 test('identical proof reuses the page, source ID changes alone reuse DNA, and undo preserves the page', async (t) => {

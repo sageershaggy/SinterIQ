@@ -234,7 +234,7 @@ test('locked arguments, fixed prompt and all model choices', () => {
   ];
   for (const [model, ops] of Object.entries({
     'gemini-4-neon-low': ['screening', 'reply', 'discovery'],
-    'gemini-4-neon-high': ['training', 'writing'],
+    'gemini-4-neon-high': ['training', 'writing', 'audit_gemini'],
     'gemini-helium-medium': ['dna'],
     'gemini-pro-orchestrator-neon': ['video'],
     'claude-opus-5-5-high': ['video_kit', 'video_kit_check'],
@@ -277,8 +277,15 @@ test('the 28 Dec limit blocks only Claude models before a lease or an engine cal
   assert.deepEqual(usageByOp.audit_sonnet.weekly, { used: 100, resetsAt, observedAt: quota.observedAt });
   assert.deepEqual(usageByOp.audit_opus, usageByOp.video_kit);
   assert.equal(usageByOp.dna.weekly.used, 25);
+  assert.deepEqual(usageByOp.audit_gemini, usageByOp.dna);
   assert.deepEqual(usageByOp.video, usageByOp.dna);
   assert.equal(b.calls.filter(([arg]) => arg === '-p').length, 0);
+  const audit = { op: 'audit_gemini', schema: { type: 'object' } };
+  const result = await b.run((await b.lease(audit).expect(200)).body.lease, audit).expect(200);
+  assert.equal(result.body.model, 'gemini-4-neon-high');
+  assert.deepEqual(result.body.data, { pass: true });
+  assert.equal(result.body.quota.weekly.remaining, 0.75);
+  assert.ok(b.calls.some((args) => args.includes('--json-schema') && args.includes(result.body.model)));
   const dna = { op: 'dna' };
   await b.run((await b.lease(dna).expect(200)).body.lease, dna).expect(200);
 });
@@ -310,6 +317,7 @@ test('missing Claude usage never borrows Gemini and an empty Gemini week leaves 
   report.command.data.groups[0].buckets[0].id = 'partner-weekly';
   b.fake.usage = JSON.stringify(report);
   const job = { op: 'audit_opus' };
+  await b.lease({ op: 'audit_gemini' }).expect(429);
   const { lease } = (await b.lease(job).expect(200)).body;
   assert.equal((await b.run(lease, job).expect(200)).body.quota.weekly.remaining, 0.75);
   const missing = await setup(t, { age: 61_000 });

@@ -16,12 +16,13 @@ const peak = new Map<string, number>();
 export const weeklySeen = new Map<string, UsageWindow | null>();
 // Only workers explicitly advertising audit support can take an audit.
 export const auditHealth = new Map<string, {
+  gemini?: ReturnType<typeof usageOf>;
   usage: ReturnType<typeof usageOf>; quota: unknown; active: number; slots: number;
   grouped: boolean; version: unknown;
   modelErrors: Map<string, { reason: string; retryAt: number }>;
 }>();
-export function blockAuditModel(origin: string, family: string, reason: string) {
-  auditHealth.get(origin)?.modelErrors.set(family, { reason, retryAt: Date.now() + 45 * 60_000 });
+export function blockAuditModel(origin: string, reader: string, reason: string) {
+  auditHealth.get(origin)?.modelErrors.set(reader, { reason, retryAt: Date.now() + 45 * 60_000 });
 }
 
 // A refusal may reveal exhaustion before the next health poll. Never put this
@@ -45,6 +46,8 @@ function seeReaders(origin: string, body: Record<string, unknown>) {
       version: body.version,
       modelErrors: old?.slots === slots && old.version === body.version ? old.modelErrors : new Map(),
       grouped, usage: usageOf(grouped ? byOp.audit_sonnet : body.quota ? agyUsage(body.quota) : body.usage),
+      // Older agy bridges also advertise auditReaders, but only support Claude.
+      gemini: byOp?.audit_gemini === undefined ? undefined : usageOf(byOp.audit_gemini),
       quota: body.quota, active: Number(body.active) || 0, slots,
     });
   } else auditHealth.delete(origin);

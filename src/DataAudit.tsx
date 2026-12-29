@@ -3,6 +3,8 @@ import { Info } from 'lucide-react';
 import type { View } from '../shared/ai-workers';
 import {
   auditBlocked,
+  auditFamilies,
+  familyNames,
   maxAuditCompanies,
   repairStep,
   type AuditConfig,
@@ -46,8 +48,18 @@ function AuditWorkers({
   const workers = view.workers.filter((w) => w.kind !== 'computer' && w.state !== 'removing');
   const selected = workers.filter((w) => !config.workers || config.workers.includes(w.key));
   const keep = config.keep_weekly;
+  const families = config.families ?? [...auditFamilies];
+  const available = families.filter((family) =>
+    selected.some((worker) => {
+      if (worker.kind === 'agy') return family === 'claude' || family === 'gemini';
+      return worker.kind === 'codex' ? family === 'codex' : family === 'claude';
+    }),
+  );
   const validPercent = (n?: number) => n !== undefined && Number.isInteger(n) && n >= 0 && n <= 90;
-  const valid = selected.length > 0 && selected.every((w) => validPercent(keptFor(keep, w.key)));
+  const valid =
+    families.length >= 2 &&
+    selected.length > 0 &&
+    selected.every((w) => validPercent(keptFor(keep, w.key)));
   function toggle(key: string, checked: boolean) {
     const keys = selected.map((w) => w.key);
     const next = checked ? [...keys, key] : keys.filter((k) => k !== key);
@@ -62,6 +74,7 @@ function AuditWorkers({
     );
     if (
       await save({
+        families,
         workers: config.workers && selected.map((w) => w.key),
         keep_weekly: { ...keep, workers: overrides },
       })
@@ -78,7 +91,26 @@ function AuditWorkers({
     >
       <fieldset disabled={saving}>
         <legend>Audit workers</legend>
-        <p>Changes apply to the next reading. Each company needs two different models.</p>
+        <div className="bulk-row">
+          <span>Choose at least two reader families.</span>
+          {auditFamilies.map((family) => (
+            <label className="bulk-choice" key={family}>
+              <input
+                type="checkbox"
+                checked={families.includes(family)}
+                onChange={(e) =>
+                  edit({
+                    ...config,
+                    families: auditFamilies.filter((f) =>
+                      f === family ? e.target.checked : families.includes(f),
+                    ),
+                  })
+                }
+              />
+              {familyNames[family]}
+            </label>
+          ))}
+        </div>
         {workers.map((worker) => (
           <div className="bulk-row bulk-worker" key={worker.id}>
             <label className="bulk-choice">
@@ -106,8 +138,8 @@ function AuditWorkers({
         {!selected.length ? (
           <p>Choose at least one audit worker.</p>
         ) : (
-          selected.every((w) => w.kind === 'codex') && (
-            <p>Select agy or Claude too so a second model can read each company.</p>
+          available.length < 2 && (
+            <p>The audit waits until the selected workers can run two different families.</p>
           )
         )}
         <div className="bulk-row">

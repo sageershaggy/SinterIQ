@@ -257,6 +257,7 @@ test('Codex advertises its audit reader, uses the DNA model and separates refusa
   };
   assert.equal((await b.health()).body.auditReaders, true);
   await b.lease(prod, 'audit_sonnet').expect(400);
+  await b.lease(prod, 'audit_gemini').expect(400);
   b.fake.run = async () => success('{"id":42}');
   const result = await read();
   assert.equal(result.body.model, 'gpt-6-luna');

@@ -184,7 +184,7 @@ export interface GenerateOptions {
   /** A form for agy alone. It writes loose text without one; the other workers answer well as they are. */
   agySchema?: Record<string, unknown>;
   /** Which of the bridge's models does this, when not the usual one for `op`. */
-  bridgeOp?: DispatchOp | 'audit_sonnet' | 'audit_opus' | 'audit_codex';
+  bridgeOp?: DispatchOp | 'audit_sonnet' | 'audit_opus' | 'audit_codex' | 'audit_gemini';
   /** A bridge call first waits for a free slot, then runs. Told again when a second try starts. */
   onPhase?: (phase: 'waiting' | 'running') => void;
   onUsage?: (usage: {

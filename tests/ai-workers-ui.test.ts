@@ -781,21 +781,24 @@ test('audit worker picks and keep percentages survive polls and save independent
   const picks = () => ui.findAll((n) => n.tag === 'input' && n.props.type === 'checkbox');
   assert.deepEqual(
     picks().map((n) => n.props.checked),
-    [true, true],
+    [true, true, true, true, true],
   );
   assert.equal(field().props.value, 20);
+  assert.match(ui.text(), /reader families.*Claude.*Codex.*Gemini/);
+  picks()[2].props.onChange({ target: { checked: false } });
   field().props.onChange({ target: { valueAsNumber: 0 } });
-  picks()[1].props.onChange({ target: { checked: false } });
+  picks()[4].props.onChange({ target: { checked: false } });
   t.mock.timers.tick(5000);
   await settle();
   assert.equal(field().props.value, 0);
-  assert.equal(picks()[1].props.checked, false);
+  assert.equal(picks()[2].props.checked, false);
+  assert.equal(picks()[4].props.checked, false);
   ui.findAll((n) => n.tag === 'form' && n.props.className === 'bulk-editor')[0].props.onSubmit({
     preventDefault: noop,
   });
   await settle();
   assert.deepEqual(calls, [
-    { config: { workers: ['claude-2'], keep_weekly: { percent: 20, workers: { 'claude-2': 0 } } } },
+    { config: { families: ['claude', 'codex'], workers: ['claude-2'], keep_weekly: { percent: 20, workers: { 'claude-2': 0 } } } },
   ]);
   assert.equal(field().props.value, 0);
   assert.match(ui.text(), /Running/);

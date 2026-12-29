@@ -1,5 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readerConfig } from './audit-config';
+import {
+  auditReaderFor,
+  familyNames,
+  readerFamily,
+  type AuditFamily,
+  type AuditReader,
+} from '../shared/data-audit';
 import { keptFor } from '../shared/weekly-keep';
 import { generateData } from './ai';
 import { meteredGenerate } from './ai-cost';
@@ -23,7 +30,6 @@ import {
   readerBlocked,
   readerFailed,
   readerSucceeded,
-  type ReaderFamily as Family,
   stateOf,
   take,
   workerRoute,
@@ -40,7 +46,12 @@ import {
 export class AuditWait extends Error {}
 class NoCapacity extends AuditWait {}
 export const readerWait = { maxMs: 600_000, pollMs: 2_000 };
-type Choice = { worker: string; family: Family };
+type Choice = { worker: string; reader: AuditReader; family: AuditFamily };
+
+// Prefer a Codex reading paired with Claude, then Gemini. With no Codex,
+// Claude and Gemini can still give independent readings on the same agy worker.
+const familyOrder: AuditFamily[] = ['codex', 'claude', 'gemini'];
+const readers = Object.keys(readerFamily) as AuditReader[];
 
 const keys = () => [
   ...claudeContainers().map((c) => workerName(c.key)),
@@ -50,15 +61,16 @@ const keys = () => [
   ...extraBridges('agy').map((c) => c.worker),
 ];
 
-function weeklyLimit(origin: string, now: number) {
-  const w = auditHealth.get(origin)?.usage.weekly;
+function weeklyLimit(origin: string, family: AuditFamily, now: number) {
+  const health = auditHealth.get(origin);
+  const w = (family === 'gemini' ? health?.gemini : health?.usage)?.weekly;
   if (!w || w.used < 100 || Date.parse(w.resetsAt) <= now) return;
   const date = new Date(w.resetsAt).toLocaleDateString('en-GB', {
     timeZone: 'UTC',
     day: 'numeric',
     month: 'short',
   });
-  return 'weekly limit (renews ' + date + ')';
+  return familyNames[family] + ' weekly limit (renews ' + date + ')';
 }
 
 export async function refreshReaders(db: DB) {
@@ -75,7 +87,7 @@ export function freeReaders(
   project: number,
   workers: string[],
   planned = new Map<string, number>(),
-  previous?: Family,
+  previous?: AuditFamily,
   correction?: Choice,
 ) {
   const reasons = new Set<string>();
@@ -114,20 +126,18 @@ export function freeReaders(
     )
     .pluck()
     .all() as string[];
-  const { workers: selected, keep_weekly } = readerConfig(db);
+  const { workers: selected, keep_weekly, families } = readerConfig(db);
   if (selected && !workers.some((key) => selected.includes(key)))
     return wait('No selected audit worker available');
   const now = Date.now();
-  const eligible = (key: string) => {
-    if (selected && !selected.includes(key)) return false;
+  const eligible = (key: string, family: AuditFamily) => {
+    if (selected && !selected.includes(key)) return;
     const route = workerRoute(key);
     const blocked = (reason: string, temporary = false) => {
       reasons.add(key + ' — ' + reason);
       busy ||= temporary;
-      return false;
     };
-    if (!route || !canDo(key, route.engine === 'codex' ? 'audit_codex' : 'audit_sonnet'))
-      return blocked('reader unavailable');
+    if (!route) return blocked('reader unavailable');
     // Active audit reads are already counted by stateOf. Only reserve the
     // remaining plans here, without taking slots away from daily work.
     const inUse = auditUse(db, key);
@@ -136,25 +146,30 @@ export function freeReaders(
     if (workerPaused(key)) return blocked('paused by Manager');
     const health = auditHealth.get(route.origin);
     if (!health) return blocked('needs a signed-in worker with audit readers');
-    const weeklyKey = health.grouped ? key + ':claude' : key;
-    noteWeekly(db, weeklyKey, weeklySeen.get(weeklyKey) ?? undefined);
-    if (health.grouped && !health.usage.weekly) return blocked('Claude usage unavailable');
-    const limit = weeklyLimit(route.origin, now);
-    if (limit) return blocked((route.engine === 'codex' ? 'Codex ' : 'Claude ') + limit);
-    const short = health.usage.fiveHour;
+    const usage = family === 'gemini' ? health.gemini : health.usage;
+    if (!usage) return blocked('Gemini reader unavailable');
+    // The bridge leases Gemini only with both windows reported.
+    if (family === 'gemini' && (!usage.weekly || !usage.fiveHour)) return blocked('Gemini usage unavailable');
+    const weeklyKey = health.grouped && family === 'claude' ? key + ':claude' : key;
+    noteWeekly(db, weeklyKey, usage.weekly ?? weeklySeen.get(weeklyKey) ?? undefined);
+    if (health.grouped && !usage.weekly) return blocked(familyNames[family] + ' usage unavailable');
+    const limit = weeklyLimit(route.origin, family, now);
+    if (limit) return blocked(limit);
+    const short = usage.fiveHour;
     if (short && short.used >= 100 && Date.parse(short.resetsAt) > now)
       return blocked('5-hour limit');
     if (atLimit(db, key)) return blocked('quota limit or reserve');
     if (state === 'out' || retries.some((raw) => JSON.parse(raw)[key] > now))
       return blocked('offline, resting or unavailable');
     if (health.grouped) {
-      const floor = reserveForWindows(db, reserve, now, health.usage);
+      const floor = reserveForWindows(db, reserve, now, usage);
       for (const window of ['weekly', 'fiveHour'] as const) {
-        const w = health.usage[window];
+        const w = usage[window];
         if (w && Date.parse(w.resetsAt) > now && w.used >= (1 - floor[window]) * 100)
           return blocked(window === 'weekly' ? 'weekly team reserve' : '5-hour team reserve');
       }
-    } else if (route.engine === 'agy') {
+    }
+    if (route.engine === 'agy' && (!health.grouped || family === 'gemini')) {
       rememberQuota(db, health.quota, key);
       const q = readQuota(db, key);
       const floor = reserveNow(db, reserve, now, key);
@@ -172,20 +187,29 @@ export function freeReaders(
       return blocked('weekly hold (' + percent + '% kept)');
     if (state === 'full' || health.active + reserved >= workerLimit(key, health.slots))
       return blocked(poolOf(db).waiting.get(key) ? 'people waiting' : 'concurrency limit', true);
-    return true;
+    return health;
   };
-  for (const key of workers) {
-    const families: Family[] = kindOf(key) === 'codex' ? ['codex'] : ['sonnet', 'opus'];
-    if (correction && correction.worker !== key) continue;
-    if (families.every((family) => family === previous)) continue;
-    if (eligible(key)) {
-      for (const family of families) {
-        if (family === previous || (correction && family !== correction.family)) continue;
-        const access = auditHealth.get(workerRoute(key)!.origin)?.modelErrors.get(family);
+  for (const family of familyOrder) {
+    if (family === previous || !families.includes(family)) continue;
+    const models = readers.filter(
+      (r) => readerFamily[r] === family && (!correction || correction.reader === r),
+    );
+    if (!models.length) continue;
+    for (const key of workers) {
+      if (correction && correction.worker !== key) continue;
+      const supported = models.filter((r) => canDo(key, 'audit_' + r));
+      if (!supported.length) continue;
+      const health = eligible(key, family);
+      if (!health) continue;
+      for (const reader of supported) {
+        const access = health.modelErrors.get(reader);
         const reason =
-          access && access.retryAt > now ? access.reason : readerBlocked(db, key, family, now);
+          access && access.retryAt > now ? access.reason : readerBlocked(db, key, reader, now);
         if (reason) reasons.add(key + ' — ' + reason);
-        else choices.push({ worker: key, family });
+        else {
+          choices.push({ worker: key, family, reader });
+          break;
+        }
       }
     }
   }
@@ -195,7 +219,8 @@ export function freeReaders(
     choices.length &&
     !choices.some((c) => c.family !== choices[0].family)
   )
-    return wait('Waiting for a second distinct reader');
+    return wait('Waiting for a second reader family');
+  if (!choices.length && !reasons.size) reasons.add('Waiting for a different reader family');
   return { choices, reasons, busy };
 }
 
@@ -219,7 +244,7 @@ export async function askReaders(
     actor: 'Data audit',
   });
   type Retry = Choice & { reason: string };
-  async function attempt(previous?: Family, deadline = Infinity, retry?: Retry) {
+  async function attempt(previous?: AuditFamily, deadline = Infinity, retry?: Retry) {
     if (!live() || !unchanged()) throw new AuditWait();
     const workers = await refreshReaders(db);
     if (!live() || !unchanged()) throw new AuditWait();
@@ -227,7 +252,6 @@ export async function askReaders(
       throw new AuditWait(
         retry ? 'Waiting for reader correction' : 'No free worker for the second reader',
       );
-    // Every Codex bridge represents the same reader. agy and Claude can each run either Claude model.
     const { choices, reasons, busy } = freeReaders(
       db,
       projectId,
@@ -241,17 +265,17 @@ export async function askReaders(
       choices.map((c) => c.worker),
       true,
     );
-    if (!key && previous === 'codex') reasons.add('Waiting for Sonnet or Opus');
     if (!key) {
       // Keep the first answer for a busy slot, but release the company during an outage.
       const message = [...reasons].join(' · ');
       throw busy ? new NoCapacity(message) : new AuditWait(message);
     }
-    const family = choices.find((c) => c.worker === key)!.family;
-    const name = family === 'codex' ? 'Codex' : 'Claude ' + family;
+    const choice = choices.find((c) => c.worker === key)!;
+    const { family, reader } = choice;
+    const name = family === 'claude' ? 'Claude ' + reader : familyNames[family];
     const origin = workerRoute(key)!.origin;
     function unavailable(reason: string): never {
-      blockAuditModel(origin, family, reason);
+      blockAuditModel(origin, reader, reason);
       throw new AuditWait(key + ' — ' + reason);
     }
     const token = jobToken(Date.now() + 350_000, live);
@@ -266,23 +290,19 @@ export async function askReaders(
         : auditPrompt;
       const raw = await generate(config, prompt, fields, {
         op: 'dna',
-        bridgeOp: `audit_${family}`,
+        bridgeOp: `audit_${reader}`,
         answerSchema,
       });
       const model = actualModel(config);
-      const expected =
-        family === 'codex'
-          ? /^agy\/codex-(?!.*\b(?:claude|sonnet|opus)\b).+$/i.test(model)
-          : model === 'agy/claude-' + family || model === 'agy/claude-' + family + '-5-5';
-      if (!expected || family === previous)
+      if (auditReaderFor(model) !== reader || family === previous)
         unavailable('Unexpected audit model. Check access to ' + name + '.');
       try {
         const reading = verifyReader(input, raw);
-        readerSucceeded(db, key, family);
+        readerSucceeded(db, key, reader);
         return { reading, family, model };
       } catch (error) {
         if (retry || !(error instanceof InvalidReading)) throw error;
-        return { retry: { worker: key, family, reason: error.message } };
+        return { retry: { ...choice, reason: error.message } };
       }
     } catch (e) {
       if (e instanceof AuditModelUnavailable)
@@ -304,11 +324,10 @@ export async function askReaders(
             : e.code === 'agy_failed'
               ? 'engine failed'
               : e.code.replaceAll('_', ' ');
-        const message = readerFailed(db, key, family, name + ' ' + reason, engine);
+        const message = readerFailed(db, key, reader, name + ' ' + reason, engine);
         poolOf(db).looks.delete(key);
-        const limit = weeklyLimit(origin, Date.now());
-        if (limit)
-          throw new AuditWait(key + ' — ' + (family === 'codex' ? 'Codex ' : 'Claude ') + limit);
+        const limit = weeklyLimit(origin, family, Date.now());
+        if (limit) throw new AuditWait(key + ' — ' + limit);
         throw new AuditWait(key + ' — ' + message);
       }
       throw e;
@@ -317,7 +336,7 @@ export async function askReaders(
     }
   }
   // Release and recheck capacity, settings and company state even for a correction.
-  async function read(previous?: Family) {
+  async function read(previous?: AuditFamily) {
     let retry: Retry | undefined;
     let deadline = previous ? Date.now() + readerWait.maxMs : Infinity;
     for (;;) {

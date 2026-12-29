@@ -34,6 +34,7 @@ const models = new Map([
   ['video_kit', 'claude-opus-5-5-high'],
   ['audit_sonnet', 'claude-sonnet-5-5'],
   ['audit_opus', 'claude-opus-5-5'],
+  ['audit_gemini', high],
   ['video_kit_check', 'claude-opus-5-5-high'],
   ['research', bulk],
   // Plans with Neon and carries it out with Helium. Slower, so it gets a longer limit below.
@@ -176,7 +177,7 @@ export async function runAgy(
     metrics,
   );
   if (code !== 0 && args[0] !== 'login') {
-    if (args.includes(modelFor('audit_opus')!) || args.includes(modelFor('audit_sonnet')!))
+    if (operations.some((op) => op.startsWith('audit_') && args.includes(modelFor(op)!)))
       checkModelAccess(output);
     throw Error('agy failed');
   }

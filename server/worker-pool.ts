@@ -1,4 +1,5 @@
 import { isKitOp, type JobToken } from './ai-dispatch';
+import type { AuditReader } from '../shared/data-audit';
 import type { DB } from './database';
 import {
   auditHealth, bridgeSlots, claudeCapacity, learnBridgeSlots, learnClaudeContainer, weeklySeen,
@@ -42,11 +43,12 @@ export function workerRoute(key: string): BridgeRoute | null {
 export const helperOf = (key: string) => container(key)?.key;
 
 /**
- * Claude containers handle bulk imports and the two audit readers. They answer
+ * Claude containers handle bulk imports and the Claude audit models. They answer
  * everything else with their small model and stop after three minutes, so they do not get it.
  */
 const claudeWork = new Set<string>(['qualification', 'research', 'dna', 'audit_sonnet', 'audit_opus']);
 export const canDo = (key: string, op: string) =>
+  op === 'audit_gemini' ? kindOf(key) === 'agy' :
   op === 'audit_codex' ? kindOf(key) === 'codex' :
   op.startsWith('audit_') ? kindOf(key) !== 'codex' && claudeWork.has(op) :
   isKitOp(op) ? kindOf(key) === 'agy' || key === 'codex' :
@@ -67,7 +69,6 @@ export const poolTimes = {
   lookMs: 15_000,
 };
 
-export type ReaderFamily = 'sonnet' | 'opus' | 'codex';
 type ReaderFailure = { count: number; engineFailures: number; failedAt: number; until: number; reason: string };
 
 interface Pool {
@@ -117,9 +118,9 @@ export function restAfter(db: DB, key: string, code: string) {
 export const worked = (db: DB, key: string) => void poolOf(db).rest.delete(key);
 // Reader health is independent of the ordinary job lane and of the other model
 // on the same worker. Expiry allows a probe. Only a verified reply resets the count.
-export function readerFailed(db: DB, key: string, family: ReaderFamily, reason: string, engine = true) {
+export function readerFailed(db: DB, key: string, reader: AuditReader, reason: string, engine = true) {
   const failures = poolOf(db).readerFailures;
-  const id = key + ':' + family;
+  const id = key + ':' + reader;
   const last = failures.get(id);
   const count = (last?.count ?? 0) + 1;
   const engineFailures = engine ? (last?.engineFailures ?? 0) + 1 : 0;
@@ -129,21 +130,22 @@ export function readerFailed(db: DB, key: string, family: ReaderFamily, reason: 
   return reason + ' (retry in ' + minutes + ' min)';
 }
 
-export function readerBlocked(db: DB, key: string, family: ReaderFamily, now: number) {
-  const failure = poolOf(db).readerFailures.get(key + ':' + family);
+export function readerBlocked(db: DB, key: string, reader: AuditReader, now: number) {
+  const failure = poolOf(db).readerFailures.get(key + ':' + reader);
   if (!failure) return;
   if (now < failure.until) return failure.reason + ' (cooling down)';
   if (failure.engineFailures < 5) return;
   const route = workerRoute(key);
-  const usage = route && auditHealth.get(route.origin)?.usage;
+  const health = route && auditHealth.get(route.origin);
+  const usage = reader === 'gemini' ? health?.gemini : health?.usage;
   const fresh = usage?.weekly && Date.parse(usage.weekly.observedAt) > failure.failedAt &&
     Date.parse(usage.weekly.resetsAt) > now && usage.weekly.used < 100 &&
     (!usage.fiveHour || usage.fiveHour.used < 100 || Date.parse(usage.fiveHour.resetsAt) <= now);
   if (!fresh) return failure.reason + ' (waiting for fresh usage)';
 }
 
-export function readerSucceeded(db: DB, key: string, family: ReaderFamily) {
-  poolOf(db).readerFailures.delete(key + ':' + family);
+export function readerSucceeded(db: DB, key: string, reader: AuditReader) {
+  poolOf(db).readerFailures.delete(key + ':' + reader);
 }
 
 /** After a sign-in: what was known about the earlier account no longer counts. */

@@ -1,11 +1,17 @@
 import { z } from 'zod';
-import type { AuditConfig } from '../shared/data-audit';
+import { auditFamilies, type AuditConfig } from '../shared/data-audit';
 import { defaultKeepWeekly } from '../shared/weekly-keep';
 import type { DB } from './database';
 
 const workerKey = z.string().regex(/^(?:(?:agy|codex)(?:-[23])?|claude-[1-9]|local-\d{2,5})$/);
 const percent = z.int().min(0).max(90);
 export const auditConfig = z.strictObject({
+  families: z
+    .array(z.enum(auditFamilies))
+    .min(2)
+    .max(auditFamilies.length)
+    .refine((values) => new Set(values).size === values.length)
+    .default([...auditFamilies]),
   workers: z
     .array(workerKey)
     .min(1)

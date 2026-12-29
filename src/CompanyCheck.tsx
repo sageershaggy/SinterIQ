@@ -1,6 +1,7 @@
 import { CircleAlert } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { Lead } from '../shared/types';
+import { auditReaderFor, familyNames, readerFamily } from '../shared/data-audit';
 import { api, json } from './api';
 import { Alert } from './ui';
 import { ActionWithTip, InfoTip, TipButton } from './ui/InfoTip';
@@ -108,22 +109,26 @@ export function CompanyCheck({
             <strong>Reader verdicts</strong>{' '}
             <InfoTip id="companies.audit_readings" label="How reader verdicts work" />
           </div>
-          {check.readings.map((reading, index) => (
-            <div key={reading.model}>
-              <strong>
-                Reader {index + 1} · {reading.model}
-              </strong>
-              <p>
-                Website · {siteVerdict[reading.site_v]}
-                {reading.site_quote && <> — “{reading.site_quote}”</>}
-              </p>
-              <p>
-                Office in the saved country · {reading.country_v}
-                {reading.country_quote && <> — “{reading.country_quote}”</>}
-              </p>
-              {reading.why && <p>{reading.why}</p>}
-            </div>
-          ))}
+          {check.readings.map((reading, index) => {
+            const reader = auditReaderFor(reading.model);
+            return (
+              <div key={reading.model}>
+                <strong>
+                  Reader {index + 1} · {reader && familyNames[readerFamily[reader]] + ' · '}
+                  {reading.model}
+                </strong>
+                <p>
+                  Website · {siteVerdict[reading.site_v]}
+                  {reading.site_quote && <> — “{reading.site_quote}”</>}
+                </p>
+                <p>
+                  Office in the saved country · {reading.country_v}
+                  {reading.country_quote && <> — “{reading.country_quote}”</>}
+                </p>
+                {reading.why && <p>{reading.why}</p>}
+              </div>
+            );
+          })}
         </section>
       )}
       {evidence.map((item, index) => (
