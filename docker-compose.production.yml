@@ -44,6 +44,10 @@ services:
       IMT_INHOUSE_PROJECTS: ${IMT_INHOUSE_PROJECTS:-}
       IMT_AI_SUSPENDED: ${IMT_AI_SUSPENDED:-}
 
+      # Optional internal browser fallback for data audits.
+      IMT_PAGE_READER_URL: ${IMT_PAGE_READER_URL:-}
+      IMT_PAGE_READER_TOKEN: ${IMT_PAGE_READER_TOKEN:-}
+
       # agy bridge connection (private network imt-agy-prod). Blank values keep agy disabled.
       AGY_BRIDGE_URL: ${AGY_BRIDGE_URL:-}
       AGY_BRIDGE_TOKEN: ${AGY_BRIDGE_TOKEN:-}

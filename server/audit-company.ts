@@ -22,7 +22,14 @@ import {
 } from './dna-sources';
 import { providerPrivacy, providerScreen } from './email-projection';
 import { safeWebsiteUrl } from './enrich';
-import { expiredWebsiteCertificate, ShortWebsiteError, WebsiteHttpError } from './network';
+import {
+  expiredWebsiteCertificate,
+  fetchWebsite,
+  publicRequest,
+  ShortWebsiteError,
+  WebsiteHttpError,
+} from './network';
+import { pageReader } from './page-reader';
 import { supplementText } from './website-fallback';
 import { publishedHtml } from './published-html';
 import { recordCompanyCheck } from './record-company-check';
@@ -132,7 +139,7 @@ export class AuditWebsiteFailure extends Error {
   }
 }
 
-function websiteFailure(error: unknown, lead: Company) {
+function websiteError(error: unknown) {
   const failure = error as NodeJS.ErrnoException & { hostname?: string };
   const message = typeof failure?.message === 'string' ? failure.message : '';
   const code =
@@ -145,6 +152,11 @@ function websiteFailure(error: unknown, lead: Company) {
       : error instanceof HttpError
         ? error.status
         : 0;
+  return { failure, message, code, status };
+}
+
+function websiteFailure(error: unknown, lead: Company) {
+  const { failure, message, code, status } = websiteError(error);
   // Parser and TLS messages can embed raw response bytes, credentials and URLs.
   // Keep only known diagnostics and the error class, never the exception or its stack.
   function report(reason: string) {
@@ -223,15 +235,80 @@ function websiteFailure(error: unknown, lead: Company) {
   throw error;
 }
 
+function browserRetry(error: unknown, reader: NonNullable<ReturnType<typeof pageReader>>, origin: string) {
+  if (error instanceof RobotsRefusal) return;
+  const { code, status } = websiteError(error);
+  const tls = code === 'CERT_HAS_EXPIRED' || code === 'EPROTO' || code.startsWith('ERR_TLS_');
+  if (
+    tls ||
+    code === 'ECONNRESET' ||
+    code.startsWith('HPE_') ||
+    error instanceof ShortWebsiteError ||
+    status === 403
+  )
+    return reader(tls ? origin : undefined);
+}
+
 async function readAuditSite(
   l: Company,
   limits: ReturnType<typeof getDnaLimits>,
   transport: Transport,
 ) {
   let move: string | undefined;
+  let browser: typeof fetchWebsite | undefined;
+  let originalFailure: unknown;
+  const policies = new Map<string, string>();
+  const reader = pageReader(policies);
+  const plain = transport.fetchWebsite ?? fetchWebsite;
+  const read: typeof fetchWebsite = !reader
+    ? plain
+    : async (url, options) => {
+        if (browser) return browser(url, options);
+        if (url !== guarded.startUrl.href) return plain(url, options);
+        // A redirect can fail while reading the next host's robots.txt. That is
+        // a policy failure, even when the error code looks like a homepage 403.
+        let policyError: unknown;
+        let origin = guarded.startUrl.origin;
+        try {
+          const page = await plain(url, {
+            ...options,
+            async allowUrl(target) {
+              try {
+                const allowed = (await options?.allowUrl?.(target)) ?? true;
+                if (allowed) origin = target.origin;
+                return allowed;
+              } catch (error) {
+                policyError = error;
+                throw error;
+              }
+            },
+          });
+          if (page.status === 403) throw new WebsiteHttpError(403);
+          return page;
+        } catch (original) {
+          if (original === policyError || guarded.websiteIssue === websiteIssues.refuse)
+            throw original;
+          browser = browserRetry(original, reader, origin);
+          if (!browser) throw original;
+          originalFailure = original;
+          try {
+            return await browser(url, options);
+          } catch {
+            if (transport.active && !transport.active()) throw Error('Audit lease ended');
+            throw original;
+          }
+        }
+      };
   // No writes during the crawl. In particular, companyLanding normally applies some redirects.
   const guarded = await createGuardedCompanyFetch(l.website, {
     ...transport,
+    // A custom fetch normally denotes a fixture and skips network robots checks.
+    // Keep real robots requests enabled when wrapping the production fetch.
+    fetchWebsite: read,
+    robotsRequest: transport.robotsRequest ?? (plain === fetchWebsite
+      ? (url, options) => publicRequest(url, { ...options, readerAddress: !!reader })
+      : undefined),
+    onRobots: reader ? (origin, text) => policies.set(origin, text) : undefined,
     allowTarget: transport.active,
     deferRetries: true,
     fallbackLimit: limits.pageLimit - 1,
@@ -255,7 +332,9 @@ async function readAuditSite(
     throw error;
   });
   if (!home) return { reason: guarded.websiteIssue!, move };
-  const attempted = home.fallbackAttempts ?? [];
+  const attempted = originalFailure instanceof ShortWebsiteError
+    ? originalFailure.fallbackAttempts
+    : home.fallbackAttempts ?? [];
   const seen = new Set([guarded.startUrl.href, ...attempted].map(pageKey));
   const { pages } = await readSite(
     home,
@@ -269,7 +348,7 @@ async function readAuditSite(
       isAllowed: (url) => !seen.has(pageKey(url)) && guarded.isAllowed(url),
     },
   );
-  return { pages };
+  return { pages, browser: !!browser, originalFailure };
 }
 
 export async function collectAudit(db: DB, l: Company, transport: Transport = {}) {
@@ -325,7 +404,7 @@ async function collectEvidence(db: DB, l: Company, transport: Transport) {
         leadId: l.id,
         kind: 'website' as const,
         url,
-        title: hide(page.title ?? ''),
+        title: (site.browser ? '(read in a browser) ' : '') + hide(page.title ?? ''),
         pageKind: category,
         acceptedForHost: websiteKey(l.website),
         htmlGz,
@@ -339,7 +418,7 @@ async function collectEvidence(db: DB, l: Company, transport: Transport) {
       },
     });
   }
-  if (!fresh.length) throw Error('No fresh proof');
+  if (!fresh.length) throw site.originalFailure ?? Error('No fresh proof');
   // Reader numbers are local to this crawl. Resolve them to immutable page IDs only at commit.
   const proof = fresh.map(({ source }, i) => ({
     id: i + 1,

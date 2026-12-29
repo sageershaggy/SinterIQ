@@ -2,10 +2,18 @@ import ipaddr from 'ipaddr.js';
 
 export function isPublicIp(address: string): boolean {
   try {
-    return ipaddr.process(address).range() === 'unicast';
+    // Check the normalized IPv4 value even when supplied as mapped IPv6.
+    const ip = ipaddr.process(address);
+    return ip.range() === 'unicast' && ip.toString() !== '168.63.129.16';
   } catch {
     return false;
   }
+}
+
+// Browser reads and the robots policies authorizing them share the same DNS boundary.
+// Only global unicast IPv6 is eligible for the reader.
+export function publicReaderAddress(address: string): boolean {
+  return (!address.includes(':') || /^[23][0-9a-f]{3}:/i.test(address)) && isPublicIp(address);
 }
 
 export function canonicalHostname(host: string) {

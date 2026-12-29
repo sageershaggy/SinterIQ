@@ -656,6 +656,56 @@ async function setup(t: TestContext, transport: Transport = {}) {
   };
 }
 
+test('a 403 recovered in a browser uses the crawl plan, saved sources and both blind readers', async (t) => {
+  const { db, add, state, begin, runner } = await setup(t, {
+    fetchText: async () => 'User-agent: *\nDisallow: /about',
+  });
+  db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('dna_page_limit','2')").run();
+  state.failure = 'blocked';
+  const id = await add();
+  const calls: string[] = [];
+  const originalFetch = globalThis.fetch;
+  process.env.IMT_PAGE_READER_URL = 'http://imt-page-reader:8793';
+  process.env.IMT_PAGE_READER_TOKEN = 'r'.repeat(32);
+  t.after(() => {
+    delete process.env.IMT_PAGE_READER_URL;
+    delete process.env.IMT_PAGE_READER_TOKEN;
+  });
+  t.mock.method(globalThis, 'fetch', async (target: URL, init?: RequestInit) => {
+    if (String(target) !== 'http://imt-page-reader:8793/read') return originalFetch(target, init);
+    const { url } = JSON.parse(String(init?.body));
+    calls.push(url);
+    const links =
+      '<a href="/about">About</a><a href="/contact">Contact</a><a href="/services">Services</a>';
+    return Response.json({
+      finalUrl: url,
+      status: 200,
+      contentType: 'text/html',
+      title: 'Workshop',
+      html: url === website ? html + links : '<p>Repair and maintenance services</p>' + html,
+    });
+  });
+  await begin();
+  await runner.runNext();
+  assert.equal(state.reads, 1);
+  assert.deepEqual(calls, [website, website + 'services']);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_gemini']);
+  assert.equal(state.prompts[0], state.prompts[1]);
+  assert.match(state.prompts[0], /Repair and maintenance/);
+  assert.doesNotMatch(state.prompts[0], /private junk|secret text|confidential note/);
+  assert.equal(currentCheck(db, activeCompany(db, 1, id)!).checked, true);
+  assert.equal(
+    db
+      .prepare(
+        `SELECT count(*) FROM dna_sources WHERE project_id=1 AND lead_id=?
+    AND kind='website' AND title LIKE '%read in a browser%' AND text NOT LIKE '%read in a browser%'`,
+      )
+      .pluck()
+      .get(id),
+    2,
+  );
+});
+
 test('website diagnostics classify known failures without logging remote content or secrets', async (t) => {
   const { db, runner, begin, add, state } = await setup(t, {
     fetchWebsite: async () => {

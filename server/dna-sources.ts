@@ -473,6 +473,7 @@ export async function fetchRobotsPolicy(
   requestFn: RobotsRequestFn = publicRequest,
   deadline?: number,
   deferRetries = false,
+  onRobots?: (origin: string, text: string) => void,
 ): Promise<RobotsPolicy> {
   let robotsUrl: string;
   let robotsOrigin: URL;
@@ -517,6 +518,7 @@ export async function fetchRobotsPolicy(
         if (res.status >= 200 && res.status < 300) body = res.text;
       }
       if (Date.now() >= deadline) break;
+      onRobots?.(robotsOrigin.origin, body);
       return body ? parseRobotsTxt(body) : () => true;
     } catch (error) {
       if (deferRetries) throw error;
@@ -535,6 +537,8 @@ export interface GuardedCompanyFetchOptions {
   fallbackLimit?: number;
   /** The audit queue owns retries and needs the original robots failure. */
   deferRetries?: boolean;
+  /** Give the browser the same policy as the document, including after redirects. */
+  onRobots?: (origin: string, text: string) => void;
   /** Only checks of a saved homepage can authorize changing sites. */
   landing?: (page: WebsitePage) => string | undefined;
   /** Ordinary research and qualification historically read the saved host directly. */
@@ -589,7 +593,7 @@ export async function createGuardedCompanyFetch(
     if (known) return known;
     const pending = fetchRobotsPolicy(
       target.href, options.fetchText, isCustomFetch && !options.robotsRequest, options.robotsRequest, deadline,
-      options.deferRetries,
+      options.deferRetries, options.onRobots,
     ).then(policy => {
       policies.set(target.origin, policy);
       return policy;

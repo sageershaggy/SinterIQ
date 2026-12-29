@@ -9,7 +9,7 @@ import { TLSSocket } from 'node:tls';
 import { X509Certificate } from 'node:crypto';
 import { websiteChain } from './website-issuer';
 import dns from 'node:dns/promises';
-import { isPublicIp, publicUrl } from '../shared/public-url';
+import { isPublicIp, publicReaderAddress, publicUrl } from '../shared/public-url';
 export { isPublicIp };
 import { HttpError } from './validation';
 import {
@@ -84,6 +84,8 @@ type RequestOptions = {
   websiteRedirects?: boolean;
   /** Public robots rules need the same TLS and HTTP handling as the website. */
   robots?: boolean;
+  /** Also enforce the browser's narrower IPv6 range on its policy and issuer requests. */
+  readerAddress?: boolean;
   /** Applied before DNS for the initial request and every redirect. */
   allowUrl?: (url: URL) => boolean | Promise<boolean>;
 };
@@ -119,7 +121,8 @@ async function openPinned(url: URL, options: RequestOptions, tls?: {
     clearTimeout(timer);
     signal?.removeEventListener('abort', abortLookup);
   });
-  if (!records.length || records.some((r) => !isPublicIp(r.address)))
+  const allowedAddress = options.readerAddress ? publicReaderAddress : isPublicIp;
+  if (!records.length || records.some((r) => !allowedAddress(r.address)))
     throw new HttpError(400, 'The website resolves to a private or reserved network.');
   const address = records.find((r) => r.family === 4) || records[0];
   options.beforeOpen?.();
@@ -205,6 +208,7 @@ async function openWebsite(url: URL, options: RequestOptions) {
     const ca = await websiteChain(new X509Certificate(leaf), async address => {
       // One HTTP GET, no redirects, no caller headers. publicStream validates and pins DNS.
       const { status, body } = await publicStream(address, {
+        readerAddress: options.readerAddress,
         deadline: Math.min(deadline, Date.now() + 3000), signal: options.signal, maxBytes: 64 * 1024,
       });
       if (status !== 200) {
@@ -232,7 +236,7 @@ export interface StreamResponse {
 
 export function publicStream(
   raw: string,
-  options: Pick<RequestOptions, 'headers' | 'signal' | 'deadline' | 'connectTimeout' | 'maxBytes'> = {},
+  options: Pick<RequestOptions, 'headers' | 'signal' | 'deadline' | 'connectTimeout' | 'maxBytes' | 'readerAddress'> = {},
 ): Promise<StreamResponse> {
   return traceNetwork('GET', async () => {
     const max = options.maxBytes ?? 1_000_000;
@@ -478,7 +482,7 @@ export class WebsiteHttpError extends HttpError {
 export const expiredWebsiteCertificate =
   "The website's security certificate has expired. Check it in a browser.";
 export class ShortWebsiteError extends HttpError {
-  constructor() {
+  constructor(readonly fallbackAttempts: string[] = []) {
     super(
       422,
       'The website builds its pages with JavaScript and could not be read. Check it in a browser.',
@@ -501,8 +505,7 @@ interface WebsiteOptions {
   fallbackLimit?: number;
 }
 
-async function findReadablePage(base: URL, options: WebsiteOptions, limit: number) {
-  const attempts: string[] = [];
+async function findReadablePage(base: URL, options: WebsiteOptions, limit: number, attempts: string[]) {
   const seen = new Set([pageKey(base.href)]);
   const deadline = options.deadline ?? Date.now() + (options.timeout ?? 12000);
   const allowed = (url: URL) => url.origin === base.origin && (options.allowUrl?.(url) ?? true);
@@ -573,7 +576,16 @@ export async function fetchWebsite(
     ...(maxBytes !== undefined ? { maxBytes } : {}),
     ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
   });
-  const durationMs = performance.now() - start;
+  return websitePageFromResponse(raw, response, options, performance.now() - start);
+}
+
+/** Rendered pages use the same text, short-page checks and link extraction as HTTP. */
+export async function websitePageFromResponse(
+  raw: string,
+  response: NetworkResponse,
+  options: WebsiteOptions,
+  durationMs: number,
+): Promise<WebsitePage> {
   if (response.status < 200 || response.status >= 300)
     throw new WebsiteHttpError(response.status);
   const contentType = response.contentType.split(';', 1)[0].trim().toLowerCase();
@@ -591,11 +603,12 @@ export async function fetchWebsite(
   if (text.length < 80 && !options.allowShortPage) {
     options.onShortPage?.(text);
     const limit = options.fallbackLimit ?? (checkedUrl(raw).pathname === '/' ? crawlLimit : 0);
+    const attempts: string[] = [];
     if (limit > 0) {
-      const page = await findReadablePage(new URL(response.url), options, limit);
+      const page = await findReadablePage(new URL(response.url), options, limit, attempts);
       if (page) return page;
     }
-    throw new ShortWebsiteError();
+    throw new ShortWebsiteError(attempts);
   }
   const maxContent = options.maxContentLength ?? 30000;
   return {

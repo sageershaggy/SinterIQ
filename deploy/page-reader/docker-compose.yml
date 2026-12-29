@@ -1,0 +1,31 @@
+name: imt-page-reader
+services:
+  imt-page-reader:
+    build:
+      context: ../..
+      dockerfile: deploy/page-reader/Dockerfile
+    container_name: imt-page-reader
+    init: true
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: '1.5'
+    pids_limit: 512
+    read_only: true
+    tmpfs: ["/tmp:size=512m,mode=1777"]
+    shm_size: 512m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PAGE_READER_TOKEN: ${PAGE_READER_TOKEN:?Set the page reader token}
+    networks: [app]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8793/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+networks:
+  app:
+    name: ${IMT_APP_NETWORK:-imt-production_net}
+    external: true

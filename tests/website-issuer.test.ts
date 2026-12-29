@@ -96,7 +96,8 @@ test('website and robots recover a missing intermediate, still requiring a trust
   let fullChain = false;
   let downloads = 0;
   let trustRoot = false;
-  let privateIssuer = true;
+  let issuerAddress = '127.0.0.1';
+  let issuerLookups = 0;
   let reply: 'redirect' | 'large' | 'valid' = 'redirect';
   const caPort = await listen(
     t,
@@ -133,13 +134,15 @@ test('website and robots recover a missing intermediate, still requiring a trust
       },
     ),
   );
-  t.mock.method(dns, 'lookup', async (host: string) => [
-    { address: host === 'issuer.example' && privateIssuer ? '127.0.0.1' : '8.8.8.8', family: 4 },
-  ]);
+  t.mock.method(dns, 'lookup', async (host: string) => {
+    if (host === 'issuer.example') issuerLookups++;
+    const address = host === 'issuer.example' ? issuerAddress : '8.8.8.8';
+    return [{ address, family: address.includes(':') ? 6 : 4 }];
+  });
   const plain = http.request;
   const secure = https.request;
   type Receive = (response: http.IncomingMessage) => void;
-  t.mock.method(http, 'request', (url: URL, opts: http.RequestOptions, cb: Receive) =>
+  const issuerRequests = t.mock.method(http, 'request', (url: URL, opts: http.RequestOptions, cb: Receive) =>
     plain('http://127.0.0.1:' + caPort + url.pathname, { ...opts, lookup: undefined }, cb),
   );
   t.mock.method(https, 'request', (url: URL, opts: https.RequestOptions, cb: Receive) => {
@@ -159,7 +162,17 @@ test('website and robots recover a missing intermediate, still requiring a trust
   await assert.rejects(publicRequest(site), missing);
   await assert.rejects(fetchWebsite(site), missing);
   assert.equal(downloads, 0);
-  privateIssuer = false;
+  for (issuerAddress of ['168.63.129.16', '::ffff:8.8.8.8']) {
+    const before = issuerLookups;
+    await assert.rejects(
+      publicRequest(site + 'robots.txt', { robots: true, readerAddress: true }),
+      missing,
+    );
+    assert.equal(issuerLookups, before + 1);
+    assert.equal(issuerRequests.mock.callCount(), 0);
+    assert.equal(downloads, 0);
+  }
+  issuerAddress = '8.8.8.8';
   await assert.rejects(fetchWebsite(site), missing);
   reply = 'large';
   await assert.rejects(fetchWebsite(site), missing);
