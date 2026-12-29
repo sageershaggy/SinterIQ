@@ -29,6 +29,9 @@ function Meter({
       </strong>
       {limit !== null && (
         <>
+          <span className="flow-meter-balance">
+            {used.toLocaleString()} used · {Math.max(limit - used, 0).toLocaleString()} left
+          </span>
           <progress aria-label={title} max={limit} value={Math.min(used, limit)} />
           {warning && (
             <b>{used >= limit ? 'Limit reached' : 'At least 80% used'} · Uploads stay available</b>

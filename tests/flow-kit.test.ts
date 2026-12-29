@@ -6091,6 +6091,7 @@ test('Make kit checks the script and site, enforces draft gates and keeps four t
   assert.match(note, /Voice lines left today: 0/);
   const html = details(initial);
   assert.match(html, /<progress[^>]+max="20" value="16"/);
+  assert.match(html, /16 used · 4 left/);
   assert.match(html, /At least 80% used/);
   assert.match(html, /Tours · Island Tours/);
   assert.match(html, /kit-sales/);
