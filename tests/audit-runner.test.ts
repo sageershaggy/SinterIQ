@@ -35,6 +35,7 @@ import {
   poolOf,
   readerBlocked,
   readerFailed,
+  readerRecentlyOk,
   readerSucceeded,
   restAfter,
   worked,
@@ -1198,6 +1199,17 @@ test('failures inside one cooldown count once, so a burst does not jump to two h
   t.mock.timers.tick(10 * 60_000);
   assert.equal(blocked(), undefined);
   assert.match(readerFailed(db, 'agy', 'sonnet', 'timed out'), /20 min/);
+});
+
+test('a reader that answered in the last five minutes counts as recently ok', async (t) => {
+  const { db } = await setup(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  assert.equal(readerRecentlyOk(db, 'agy', 'sonnet'), false);
+  readerSucceeded(db, 'agy', 'sonnet');
+  t.mock.timers.tick(4 * 60_000);
+  assert.equal(readerRecentlyOk(db, 'agy', 'sonnet'), true);
+  t.mock.timers.tick(2 * 60_000);
+  assert.equal(readerRecentlyOk(db, 'agy', 'sonnet'), false);
 });
 
 test('a readable site cannot block website-only results or expire a past website retry', async (t) => {

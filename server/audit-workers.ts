@@ -29,6 +29,7 @@ import {
   releaseAudit,
   readerBlocked,
   readerFailed,
+  readerRecentlyOk,
   readerSucceeded,
   stateOf,
   take,
@@ -44,6 +45,8 @@ import {
 } from './audit-reader';
 
 export class AuditWait extends Error {}
+/** A reader timed out on one company while it kept answering others. */
+export class ReaderTimedOut extends Error {}
 class NoCapacity extends AuditWait {}
 export const readerWait = { maxMs: 600_000, pollMs: 2_000 };
 type Choice = { worker: string; reader: AuditReader; family: AuditFamily };
@@ -324,6 +327,10 @@ export async function askReaders(
             : e.code === 'agy_failed'
               ? 'engine failed'
               : e.code.replaceAll('_', ' ');
+        // A timeout while the reader keeps answering others counts against this
+        // company's three attempts instead of pausing the reader for everyone.
+        if (e instanceof AiUnavailable && e.code === 'timeout' && readerRecentlyOk(db, key, reader))
+          throw new ReaderTimedOut(name + ' timed out on this company');
         const message = readerFailed(db, key, reader, name + ' ' + reason, engine);
         poolOf(db).looks.delete(key);
         const limit = weeklyLimit(origin, family, Date.now());

@@ -26,6 +26,7 @@ import { auditConfig, readerConfig } from './audit-config';
 import {
   askReaders,
   AuditWait,
+  ReaderTimedOut,
   freeReaders,
   refreshReaders,
 } from './audit-workers';
@@ -408,6 +409,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
     let error = '';
     let wait = false;
     let retryLater = false;
+    let readerTimeout = false;
     let terminal = row.attempts >= 3;
     let step = 'The website could not be read. Check the address and access permissions.';
     try {
@@ -437,6 +439,10 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
         retryLater = e.retry;
         terminal = !e.retry;
       } else if (e instanceof AuditWait) error = e.message;
+      else if (e instanceof ReaderTimedOut) {
+        readerTimeout = true;
+        error = 'The AI reader timed out on this company three times. Check the company manually.';
+      }
       else if (e instanceof InvalidReading) {
         terminal = true;
         error = step;
@@ -470,6 +476,15 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
               const due = Date.now() + (attempts === 1 ? 2 : 18) * hour;
               if (due < row.retry_until) return update(row, 'queued', attempts, error, due);
               terminal = true;
+            }
+            if (readerTimeout && attempts < 3) {
+              // The website was read this time: an older website deadline is over,
+              // and the next try needs only a reader, not another crawl.
+              db.prepare(
+                `UPDATE audit_queue SET state='queued',attempts=?,needs_reader=1,last_error=?,updated_at=?,
+                retry_at=NULL,retry_until=NULL WHERE project_id=? AND lead_id=?`,
+              ).run(attempts, error, Date.now(), p, id);
+              return;
             }
             if (!terminal && attempts < 3) return update(row, 'queued', attempts, error);
             update(row, 'failed', attempts, error);

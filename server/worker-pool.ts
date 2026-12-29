@@ -73,6 +73,7 @@ type ReaderFailure = { count: number; engineFailures: number; failedAt: number; 
 
 interface Pool {
   readerFailures: Map<string, ReaderFailure>;
+  readerOk: Map<string, number>;
   audit: Map<string, number>;
   /** Places taken by daily requests, by worker. A job's own workers are counted by `jobs`. */
   used: Map<string, number>;
@@ -89,7 +90,7 @@ export function poolOf(db: DB) {
   let pool = pools.get(db);
   if (!pool)
     pools.set(db, (pool = {
-      readerFailures: new Map(), audit: new Map(), used: new Map(), waiting: new Map(), rest: new Map(), looks: new Map(),
+      readerFailures: new Map(), readerOk: new Map(), audit: new Map(), used: new Map(), waiting: new Map(), rest: new Map(), looks: new Map(),
       jobs: () => 0, resting: () => false,
     }));
   return pool;
@@ -118,6 +119,9 @@ export function restAfter(db: DB, key: string, code: string) {
 export const worked = (db: DB, key: string) => void poolOf(db).rest.delete(key);
 // Reader health is independent of the ordinary job lane and of the other model
 // on the same worker. Expiry allows a probe. Only a verified reply resets the count.
+/** One slow reply while others keep succeeding is load, not an outage. */
+export const readerRecentlyOk = (db: DB, key: string, reader: AuditReader) =>
+  Date.now() - (poolOf(db).readerOk.get(key + ':' + reader) ?? -Infinity) < readerSlowGraceMs;
 export function readerFailed(db: DB, key: string, reader: AuditReader, reason: string, engine = true) {
   const failures = poolOf(db).readerFailures;
   const id = key + ':' + reader;
@@ -148,8 +152,10 @@ export function readerBlocked(db: DB, key: string, reader: AuditReader, now: num
   if (!fresh) return failure.reason + ' (waiting for fresh usage)';
 }
 
+export const readerSlowGraceMs = 5 * 60_000;
 export function readerSucceeded(db: DB, key: string, reader: AuditReader) {
   poolOf(db).readerFailures.delete(key + ':' + reader);
+  poolOf(db).readerOk.set(key + ':' + reader, Date.now());
 }
 
 /** After a sign-in: what was known about the earlier account no longer counts. */
@@ -162,6 +168,8 @@ export function startAfresh(db: DB, key: string) {
   }
   for (const id of poolOf(db).readerFailures.keys())
     if (id.startsWith(key + ':')) poolOf(db).readerFailures.delete(id);
+  for (const id of poolOf(db).readerOk.keys())
+    if (id.startsWith(key + ':')) poolOf(db).readerOk.delete(id);
 }
 
 /** Asks the workers how much they can take. A recent answer is used again. */
