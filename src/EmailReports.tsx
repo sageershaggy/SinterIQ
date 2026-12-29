@@ -9,6 +9,7 @@ import {
 } from '../shared/email-reports';
 import { stepChannelLabels, type FunnelStepChannel } from '../shared/funnels';
 import { api, cancelRequest, endRequest, startRequest } from './api';
+import { leadLink } from './navigation';
 import { ActionWithTip, Badge, DataTable, EmptyState, InfoTip, ListLoadError, PageHelp, Spinner } from './ui';
 import './C4EmailTools.css';
 
@@ -73,26 +74,25 @@ function EmailActivity({ projectId, refresh }: { projectId: number; refresh: num
   const [days, setDays] = useState('7');
   const [page, setPage] = useState(1);
   const [retry, setRetry] = useState(0);
-  const [data, setData] = useState<EmailActivityPage | null>(null);
+  const [loaded, setLoaded] = useState<{ url: string; data: EmailActivityPage } | null>(null);
   const [error, setError] = useState('');
+  const query = new URLSearchParams({ activity, days, page: String(page) });
+  const url = `/projects/${projectId}/reports/email-activity?${query}`;
+  const data = loaded?.url === url ? loaded.data : null;
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    setData(null);
     setError('');
-    const query = new URLSearchParams({ activity, days, page: String(page) });
-    void api<EmailActivityPage>(`/projects/${projectId}/reports/email-activity?${query}`, {
-      signal,
-    })
-      .then((result) => {
-        if (!signal.aborted) setData(result);
+    void api<EmailActivityPage>(url, { signal })
+      .then((data) => {
+        if (!signal.aborted) setLoaded({ url, data });
       })
       .catch((e: Error) => {
         if (!signal.aborted) setError(e.message);
       });
     return () => controller.abort();
-  }, [projectId, activity, days, page, refresh, retry]);
+  }, [url, refresh, retry]);
 
   return (
     <section className="panel c4-section" aria-label="Who opened or clicked">
@@ -131,10 +131,11 @@ function EmailActivity({ projectId, refresh }: { projectId: number; refresh: num
           </ActionWithTip>
         </div>
       </div>
-      {error ? (
+      {error && (
         <ListLoadError what="email activity" error={error} onRetry={() => setRetry(retry + 1)} />
-      ) : !data ? (
-        <Spinner text="Loading email activity…" />
+      )}
+      {!data ? (
+        !error && <Spinner text="Loading email activity…" />
       ) : !data.rows.length ? (
         <EmptyState title="No matching emails">
           {page > 1 ? 'Go back to the previous page.' : 'Try another activity or time period.'}
@@ -159,7 +160,7 @@ function EmailActivity({ projectId, refresh }: { projectId: number; refresh: num
           {data.rows.map((row) => (
             <tr key={row.message_id}>
               <td data-label="Company">
-                <a href={`#projects/${projectId}/leads/${row.lead_id}/outreach/email`}>
+                <a href={leadLink(projectId, row.lead_id, 'outreach', false, 'email')}>
                   {row.company}
                 </a>
               </td>

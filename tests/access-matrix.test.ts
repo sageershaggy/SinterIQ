@@ -1309,6 +1309,7 @@ function expected(route: Route, caller: Caller): number[] | undefined {
   if (caller.startsWith('View as')) {
     if (
       viewDenied.has(policyKey) ||
+      (caller === 'View as Sales' && policyKey === 'GET /reports/email-activity') ||
       (method !== 'get' && !sessionControls.has(key)) ||
       key === callback ||
       (path.startsWith(project + '/assistant/') &&

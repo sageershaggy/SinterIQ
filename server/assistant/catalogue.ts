@@ -365,6 +365,7 @@ export const catalogue: readonly Entry[] = [
     ['PUT', project + '/outbox/:id', research, 'owner', 'never', 'write', 'forbidden'],
     ['POST', project + '/outbox/:id/cancel', research, 'owner', 'never', 'write', 'forbidden'],
     ['POST', project + '/outbox/:id/restore', research, 'owner', 'never', 'write', 'forbidden'],
+    ['GET', project + '/reports/email-activity', research, 'project', 'summary', 'read'],
     ['GET', project + '/reports/email-performance', research, 'project', 'summary', 'read'],
   ]),
 

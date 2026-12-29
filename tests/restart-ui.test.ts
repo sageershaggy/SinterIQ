@@ -5122,6 +5122,22 @@ test('Page-loading review 10: EmailReports, CompanyDna, CheckOutcomes, Training 
         headers: { 'Content-Type': 'application/json' },
       });
     }
+    if (url.includes('/email-activity')) {
+      return Response.json({
+        rows: [{
+          message_id: 17,
+          lead_id: 7,
+          company: 'Pump Works',
+          owner: null,
+          to_email: 'buyer@example.org',
+          subject: 'Pump parts',
+          clicks: 0,
+          opens: 2,
+          last_activity_ms: Date.parse('2026-12-28T12:00:00Z'),
+        }],
+        has_more: false,
+      });
+    }
     if (url.includes('/email-performance')) {
       return new Response(
         JSON.stringify({
@@ -5238,6 +5254,8 @@ test('Page-loading review 10: EmailReports, CompanyDna, CheckOutcomes, Training 
 
   const initialTxt = textContent(initialMount.getTree());
   assert.match(initialTxt, /Refresh/);
+  assert.match(initialTxt, /Could not load email activity\./);
+  assert.ok(findAll(initialMount.getTree(), (n) => n.props['aria-label'] === 'Email activity').length);
   assert.match(initialTxt, /Could not load email performance\./);
   assert.match(initialTxt, /Could not load check outcomes\./);
   assert.match(initialTxt, /Could not load training\./);
@@ -5245,7 +5263,7 @@ test('Page-loading review 10: EmailReports, CompanyDna, CheckOutcomes, Training 
   assert.doesNotMatch(initialTxt, /Add a question/);
   assert.equal(
     findAll(initialMount.getTree(), (n) => n.tag === 'button' && textContent(n.children) === 'Try again').length,
-    4,
+    5, // Email activity and performance load independently, plus the other three lists.
   );
   initialMount.unmount();
 
@@ -5263,6 +5281,7 @@ test('Page-loading review 10: EmailReports, CompanyDna, CheckOutcomes, Training 
   t.after(() => refreshMount.unmount());
   await flush();
   assert.match(textContent(refreshMount.getTree()), /All emails/);
+  assert.match(textContent(refreshMount.getTree()), /Pump Works/);
   assert.match(textContent(refreshMount.getTree()), /Company DNA/);
 
   failAll = true;
@@ -5278,8 +5297,16 @@ test('Page-loading review 10: EmailReports, CompanyDna, CheckOutcomes, Training 
   const afterFailedRefresh = textContent(refreshMount.getTree());
   assert.match(afterFailedRefresh, /All emails/, 'EmailReports keeps loaded rows on failed refresh');
   assert.match(afterFailedRefresh, /Could not load email performance\./);
+  assert.match(afterFailedRefresh, /Pump Works/, 'Email activity keeps loaded rows on failed refresh');
+  assert.match(afterFailedRefresh, /Could not load email activity\./);
   assert.match(afterFailedRefresh, /Company DNA/, 'CompanyDna keeps loaded view on failed refresh');
   assert.match(afterFailedRefresh, /Could not load company DNA\./);
+
+  const filter = findAll(refreshMount.getTree(), (n) => n.props['aria-label'] === 'Email activity')[0];
+  (filter.props.onChange as (event: unknown) => void)({ target: { value: 'clicked' } });
+  await flush();
+  assert.doesNotMatch(textContent(refreshMount.getTree()), /Pump Works/, 'A new filter hides stale rows');
+  assert.match(textContent(refreshMount.getTree()), /Could not load email activity\./);
   refreshMount.unmount();
 });
 
