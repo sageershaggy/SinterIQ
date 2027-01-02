@@ -517,3 +517,29 @@ test('fresh and upgraded lead columns default empty, survive reopen and appear i
   for (const key of companyContactFields) assert.equal(row[key], company[key]);
   assert.equal(row.contact_status, 'NEEDS_AI');
 });
+
+// A person renaming a company to one that already exists must learn which company it clashes with.
+test('an edit that clashes with another company names it and says whether name or website clashes', async (t) => {
+  const { call } = await fixture(t);
+  await call('post', '/leads')
+    .send({ name: 'Harbor Trading Group', website: 'https://harbor-trading.example/' })
+    .expect(201);
+  const other = await call('post', '/leads')
+    .send({ name: 'Cedar Logging Establishment', website: 'https://www.cedar-logs.example/' })
+    .expect(201);
+  const url = '/leads/' + other.body.id;
+  const byName = await call('put', url)
+    .send({ name: 'HARBOR TRADING GROUP', website: 'https://www.cedar-logs.example/', revision: other.body.revision })
+    .expect(409);
+  assert.equal(
+    byName.body.error,
+    'Another company in this project already has this name: Harbor Trading Group. Use a different name, or merge the two companies.',
+  );
+  const bySite = await call('put', url)
+    .send({ name: 'Cedar Logging Establishment', website: 'https://harbor-trading.example/', revision: other.body.revision })
+    .expect(409);
+  assert.equal(
+    bySite.body.error,
+    'Another company in this project already has this website: Harbor Trading Group. Check the website, or merge the two companies.',
+  );
+});

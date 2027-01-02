@@ -708,7 +708,17 @@ export function createOutreach(
             ? firstEmailProblems({ subject: '', text: options.text + '\n' + text, html: null,
                 attachments: 0, inline_images: 0, designed: false }, { rules })
             : placeholderProblems({ subject: '', text, html: null });
-          const problem = problems.find((item) => item.severity === 'error');
+          // The footer is fixed workspace text the writer neither sees nor can shorten in the
+          // composer, so only the written body counts toward the first email's word limit. The
+          // body is checked again here because the limit may have changed since it was written.
+          const bodyTooLong = rules
+            ? firstEmailProblems({ subject: '', text: options.text, html: null,
+                attachments: 0, inline_images: 0, designed: false }, { rules })
+                .find((item) => item.code === 'TOO_LONG')
+            : undefined;
+          const problem =
+            bodyTooLong ??
+            problems.find((item) => item.severity === 'error' && item.code !== 'TOO_LONG');
           if (problem) throw new HttpError(409, problem.message);
         }
         verifyFiles(options, mailboxId, recipient);

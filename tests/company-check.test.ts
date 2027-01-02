@@ -17,7 +17,7 @@ import { collectSources } from '../server/dna-sources';
 import { answersForEmail } from '../server/dna';
 import { firstEmailFacts } from '../server/first-email-drafts';
 import { dnaFacts } from '../server/assistant/company-sources';
-import { currentOwnPages } from '../server/dna-proof';
+import { currentOwnPages, quoteFinder, quoteMatchesSource } from '../server/dna-proof';
 import { visibleText } from '../server/visible-text';
 import {
   saveCrawledWebsiteEmails,
@@ -852,6 +852,78 @@ test('reader requires fresh, current, same-company website quotes and fresh reci
     assert.throws(() => recordCompanyCheck(db, reviewed));
     assert.equal(read().checked, false);
   }
+});
+
+// Older DNA quoted pages before HTML codes were decoded (P&#038;I) or while hidden text was kept.
+// A person's check must accept the same words and say plainly when the DNA needs a new run.
+test('a person check accepts DNA quotes with HTML codes and says when the DNA must run again', async (t) => {
+  const { db, p, id, input, save, read } = await fixture(t);
+  save(email);
+  const source = Number(
+    db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+      VALUES(?,?,'website',?,?,'hash',?)`)
+      .run(p, id, url, page + ' Marine Hull and P&I cover. We’re excited to help.', new Date().toISOString())
+      .lastInsertRowid,
+  );
+  const reviewed = { ...input, ...toolsAnswer(db, p, id, source) };
+  const cite = (quote: string) =>
+    db.prepare('UPDATE dna_answers SET evidence_json=? WHERE run_id=?')
+      .run(JSON.stringify([{ source_id: source, quote }]), reviewed.dna_run_id);
+  cite('Marine Hull and P&#038;I cover. We&rsquo;re excited');
+  recordCompanyCheck(db, reviewed);
+  assert.equal(read().checked, true);
+  cite('Your browser does not support the video tag.');
+  assert.throws(
+    () => recordCompanyCheck(db, reviewed),
+    /The latest DNA quotes words that are not on a page of the website read in the last 30 days\. Run the DNA again/,
+  );
+});
+
+test('a reader check says its quote must be copied from a current page', async (t) => {
+  const { db, p, id, input, save } = await fixture(t);
+  save(email);
+  const source = Number(
+    db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+      VALUES(?,?,'website',?,?,'hash',?)`).run(p, id, url, page, new Date().toISOString()).lastInsertRowid,
+  );
+  const reader = {
+    ...input,
+    method: 'reader' as const,
+    evidence: evidence.map((e) => ({ ...e, source_id: source })),
+  };
+  const notCurrent = /That quote is not on a page of the company’s website read in the last 30 days/;
+  assert.throws(
+    () => recordCompanyCheck(db, {
+      ...reader,
+      evidence: [{ ...reader.evidence[0], quote: 'https://workshop-tools.de/contact/' }, reader.evidence[1]],
+    }),
+    notCurrent,
+  );
+  db.prepare("UPDATE dna_sources SET fetched_at=datetime('now','-40 days') WHERE id=?").run(source);
+  assert.throws(() => recordCompanyCheck(db, reader), notCurrent);
+});
+
+test('only a failing quote is decoded: page text, inherited names and encoded marks prove nothing new', async (t) => {
+  // The shared matcher keeps its exact rule for every other caller.
+  assert.equal(quoteMatchesSource('P&#038;I Specialty', 'Marine Hull and P&I Specialty Lines'), false);
+  // A page that shows the characters "&#57;" does not say "9".
+  assert.equal(quoteMatchesSource('ISO 9001 certified', 'We are ISO &#57;001 certified'), false);
+  assert.equal(quoteMatchesSource('function Object', '&constructor;'), false);
+  assert.equal(quoteMatchesSource('&constructor; page', 'A &constructor; page'), true);
+  const { db, p, id } = await fixture(t);
+  db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+    VALUES(?,?,'website',?,?,'hash',?)`)
+    .run(p, id, url, page + ' Write to desk@workshop-tools.de or sales@workshop-tools.de today. Marine Hull and P&I cover. Our P&#038;I desk is literal.', new Date().toISOString());
+  const lead = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(p, id) as import('../shared/types').Lead;
+  const find = quoteFinder(db, lead);
+  // Marks written as HTML codes are still marks, and marks alone are no evidence.
+  assert.equal(find('[redacted] &#91;redacted&#93;'), undefined);
+  assert.equal(find('&#91;email&#93; &#91;email&#93;'), undefined);
+  assert.ok(find('Example Workshop makes tools'));
+  assert.ok(find('Marine Hull and P&#038;I cover'));
+  // A page that really shows the codes still matches a quote of them as written.
+  assert.ok(find('Our P&#038;I desk is literal'));
+  assert.equal(find('ISO &#57;001 certified'), undefined);
 });
 
 function toolsAnswer(db: DB, p: number, id: number, source: number) {

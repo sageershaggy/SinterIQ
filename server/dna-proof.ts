@@ -81,6 +81,26 @@ export function currentOwnPages(
 
 const flat = (value: string) => value.replace(/\s+/g, ' ').trim().toLowerCase();
 
+const namedEntities = new Map([
+  ['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"], ['nbsp', ' '],
+  ['rsquo', '’'], ['lsquo', '‘'], ['rdquo', '”'], ['ldquo', '“'], ['ndash', '–'],
+  ['mdash', '—'], ['hellip', '…'],
+]);
+/**
+ * Older readings kept HTML codes such as &#038; in the text a quote was taken from, where the page
+ * now shows &. Only a quote is ever decoded, and only when it fails as written: page text is what a
+ * visitor sees and stays as it is.
+ */
+export function decodeQuote(quote: string) {
+  return quote.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, code: string) => {
+    if (code[0] !== '#') return namedEntities.get(code.toLowerCase()) ?? whole;
+    const hex = code[1] === 'x' || code[1] === 'X';
+    const point = hex ? parseInt(code.slice(2), 16) : Number(code.slice(1));
+    return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : whole;
+  });
+}
+
+
 /**
  * Verifies that a quote appears (whitespace-normalised, case-insensitive) inside the exact text of
  * the cited stored source. Rejects trivial quotes under 4 characters.
@@ -110,7 +130,7 @@ export function quoteFinder(db: DB, lead: Lead, own = currentOwnPages(db, lead))
     }
     return screened.get(page.id)!;
   };
-  return (quote: string, citedId?: number): OwnPage | undefined => {
+  const lookup = (quote: string, citedId?: number): OwnPage | undefined => {
     const marked = screenMark.test(quote);
     // A mark alone, or a few letters beside one, is no evidence.
     if (marked && flat(quote.replace(new RegExp(screenMark, 'gi'), ' ')).length < 4) return undefined;
@@ -121,6 +141,14 @@ export function quoteFinder(db: DB, lead: Lead, own = currentOwnPages(db, lead))
           quoteMatchesSource(quote, page.text) ||
           (marked && quoteMatchesSource(quote, screenedText(page))),
       );
+  };
+  // A quote is tried as written first. Only when that fails is a copy with its HTML codes decoded
+  // tried, under the same rules, so a mark written as codes is still a mark.
+  return (quote: string, citedId?: number): OwnPage | undefined => {
+    const found = lookup(quote, citedId);
+    if (found) return found;
+    const decoded = decodeQuote(quote);
+    return decoded === quote ? undefined : lookup(decoded, citedId);
   };
 }
 

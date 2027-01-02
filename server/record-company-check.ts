@@ -94,11 +94,24 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
   function includePage(at: string) {
     if (!oldestPage || Date.parse(at) < Date.parse(oldestPage)) oldestPage = at;
   }
-  function verify(sourceId: number | null | undefined, quote: string, url?: string) {
+  function verify(sourceId: number | null | undefined, quote: string, url?: string, dna = false) {
     find ??= quoteFinder(db, record);
     const page = find(quote ?? '', sourceId ?? undefined);
-    if (!page || (url && url !== page.url) || !fresh(page.fetched_at, stamp))
-      throw new HttpError(409, 'Use a quote from a current website page read in the last 30 days.');
+    const current = !!page && fresh(page.fetched_at, stamp);
+    // The DNA's own quotes fail when the page was read again and no longer shows those words.
+    // Only a new DNA run can fix that, so say so instead of asking the person for a quote.
+    if (dna && !current)
+      throw new HttpError(
+        409,
+        'The latest DNA quotes words that are not on a page of the website read in the last 30 days. Run the DNA again, then record the check.',
+      );
+    if (!page || !current)
+      throw new HttpError(
+        409,
+        'That quote is not on a page of the company’s website read in the last 30 days. Copy it word for word from a current page. A web address or an email address is not a quote.',
+      );
+    if (url && url !== page.url)
+      throw new HttpError(409, 'That quote is on ' + page.url + '. Use that page.');
     ownPage(lead, page.url, redirect);
     includePage(page.fetched_at);
     return page;
@@ -121,7 +134,7 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
       // A list or note may stand beside a website page, but never prove an answer alone.
       const site = citations.filter((cite) => (kind.get(p, id, cite.source_id) ?? 'website') === 'website');
       if (!site.length) throw new HttpError(409, 'Check the DNA sources again.');
-      for (const cite of site) dnaPages.add(verify(cite.source_id, cite.quote).id);
+      for (const cite of site) dnaPages.add(verify(cite.source_id, cite.quote, undefined, true).id);
     }
   }
   let identified = false;

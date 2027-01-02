@@ -161,7 +161,12 @@ export function CompanyCheck({
             </label>
             <label>
               Company quote
-              <input name="website_quote" required maxLength={1200} />
+              <input
+                name="website_quote"
+                required
+                maxLength={1200}
+                placeholder="Copy a sentence from that page that names the company"
+              />
             </label>
             <label>
               Page that shows the company is based in {lead.country}
@@ -169,7 +174,12 @@ export function CompanyCheck({
             </label>
             <label>
               Country quote
-              <input name="country_quote" required maxLength={1200} />
+              <input
+                name="country_quote"
+                required
+                maxLength={1200}
+                placeholder={'Copy a sentence from that page that shows the office in ' + lead.country}
+              />
             </label>
             <label>
               Email addresses you confirmed, separated by commas

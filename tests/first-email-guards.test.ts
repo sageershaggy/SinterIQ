@@ -539,6 +539,33 @@ test('4. composer refuses a 100-word first email with no DB rows, and sends the 
   }
 });
 
+// The workspace footer is fixed text the writer cannot see or change in the composer, so it
+// does not count toward the first email's word limit (a 147-word body once failed at send).
+test('the workspace footer does not count toward the first-email word limit', async () => {
+  const f = await fixture();
+  try {
+    f.db.prepare("UPDATE workspace_profile SET company_name='Innovista Digital Solutions' WHERE id=1").run();
+    // A signature without a postal address is what makes the workspace footer appear.
+    f.db.prepare("UPDATE mailboxes SET signature='Research Team'").run();
+    const lead = await f.lead('footer-words@pumps.example');
+    const url = `${f.base}/leads/${lead.id}/email`;
+    const sent = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'Quick note',
+      html: '<p>' + words(79) + '</p>',
+    });
+    assert.equal(sent.status, 201, sent.text);
+    assert.equal(f.messages.length, 1);
+    assert.match(String(f.messages[0].text), /Innovista Digital Solutions/);
+    assert.equal(
+      f.db.prepare("SELECT COUNT(*) FROM email_messages WHERE status='FAILED'").pluck().get(),
+      0,
+    );
+  } finally {
+    f.dispose();
+  }
+});
+
 test('linked replies obey first-email rules until the first outbound delivery', async () => {
   const f = await fixture();
   try {

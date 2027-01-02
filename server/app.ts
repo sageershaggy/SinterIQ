@@ -2937,16 +2937,26 @@ export function createApp(options: {
         if (typeof shown?.[field] === 'string' && String(body[field] ?? '').trim() === shown[field].trim())
           input[field] = lead[field];
       if (input.website) checkedUrl(input.website);
+      const wantedName = nameKey(input.name);
       const duplicate = db
         .prepare(
-          "SELECT id FROM leads WHERE project_id=? AND id<>? AND ((name_key=? AND name_key<>'') OR (website_key=? AND website_key<>''))",
+          "SELECT id,name,name_key FROM leads WHERE project_id=? AND id<>? AND ((name_key=? AND name_key<>'') OR (website_key=? AND website_key<>'')) ORDER BY name_key=? DESC, id LIMIT 1",
         )
-        .get(project.id, lead.id, nameKey(input.name), websiteKey(input.website));
-      if (duplicate)
-        throw new HttpError(
-          409,
-          'A lead with that name or website already exists in this project.',
-        );
+        .get(project.id, lead.id, wantedName, websiteKey(input.website), wantedName) as
+        | { id: number; name: string; name_key: string }
+        | undefined;
+      if (duplicate) {
+        const clash = duplicate.name_key && duplicate.name_key === wantedName ? 'name' : 'website';
+        const fix = clash === 'name' ? 'Use a different name' : 'Check the website';
+        // Managers and BDAs work the whole project; only Managers can merge two companies.
+        const message =
+          user.role === 'admin'
+            ? `Another company in this project already has this ${clash}: ${duplicate.name}. ${fix}, or merge the two companies.`
+            : user.role === 'researcher'
+              ? `Another company in this project already has this ${clash}: ${duplicate.name}. ${fix}, or ask a Manager to merge the two companies.`
+              : `Another company in this project already has this ${clash}. Ask a Manager to check it.`;
+        throw new HttpError(409, message);
+      }
       // Older forms omit company contacts. A locked form posts blanks for hidden fields.
       // Keep the effective values in input so an unrelated edit creates no contact history.
       // An emptied box counts only from someone the form showed the value to.
